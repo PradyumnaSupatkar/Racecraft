@@ -1,0 +1,47 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Racecraft: AI drivers that teach themselves to race</title>
+<link rel="stylesheet" href="style.css">
+<script type="importmap">
+{ "imports": {
+  "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
+  "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"
+} }
+</script>
+</head>
+<body>
+<canvas id="scene"></canvas>
+<div id="loading">Building the circuit</div>
+
+<section id="head">
+  <h1>Racecraft</h1>
+  <select id="track" aria-label="Circuit"></select>
+  <p id="note"></p>
+</section>
+
+<section id="tower" aria-label="Drivers"></section>
+
+<section id="dash">
+  <canvas id="map" width="360" height="300"></canvas>
+  <div class="speed"><b id="spd">0</b><span>km/h</span></div>
+  <div class="bars">
+    <div><label>Throttle</label><i><u id="thr"></u></i></div>
+    <div><label>Brake</label><i><u id="brk"></u></i></div>
+    <div><label>Cornering grip</label><i class="mid"><u id="grp"></u></i></div>
+  </div>
+</section>
+
+<section id="bar">
+  <button id="play" aria-label="Play or pause">Pause</button>
+  <input id="scrub" type="range" min="0" max="1000" value="0" aria-label="Time">
+  <output id="clock">0.0</output>
+  <div class="seg" id="rate"><button data-v="0.25">¼×</button><button data-v="1" class="on">1×</button><button data-v="3">3×</button></div>
+  <div class="seg" id="cam"><button data-v="chase" class="on">Chase</button><button data-v="onboard">Onboard</button><button data-v="side">Trackside</button><button data-v="heli">Helicopter</button><button data-v="free">Free</button></div>
+</section>
+<footer>Unofficial project, not affiliated with Formula 1, the FIA or any team. Circuit maps: TUMFTM racetrack-database (LGPL-3.0).</footer>
+<script type="module" src="app.js"></script>
+</body>
+</html>

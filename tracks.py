@@ -49,6 +49,10 @@ def racing_line(name: str) -> dict:
     """Offsets (positive left) that minimise squared curvature inside the track: a bounded linear
     least-squares problem on the second difference of the path."""
     t = load(name)
+    cache = os.path.join(ROOT, "data", f"line_{name}.npz")     # delete data/ if this function changes
+    if os.path.exists(cache):
+        z = np.load(cache)
+        return {k: (z[k] if z[k].ndim else float(z[k])) for k in z.files}
     step = 3
     xy, psi = t["xy"][::step], t["psi"][::step]
     n = len(xy)
@@ -64,4 +68,7 @@ def racing_line(name: str) -> dict:
                                          (t["wl"][::step] - CAR_HALF_WIDTH) / scale), max_iter=300, tol=1e-9)
     p = xy + (r.x * scale)[:, None] * nrm
     lxy, lpsi, lk, _, L = closed_spline(p)
-    return {"xy": lxy, "psi": lpsi, "k": lk, "L": L, "ds": L / len(lxy)}
+    out = {"xy": lxy, "psi": lpsi, "k": lk, "L": L, "ds": L / len(lxy)}
+    os.makedirs(os.path.dirname(cache), exist_ok=True)
+    np.savez(cache, **out)
+    return out
