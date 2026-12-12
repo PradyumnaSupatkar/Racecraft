@@ -10,6 +10,7 @@ from dataclasses import dataclass
 
 import numpy as np
 import torch
+from scipy.ndimage import maximum_filter1d
 
 import tracks
 
@@ -63,12 +64,12 @@ def start_speed(line: dict, car: Car) -> np.ndarray:
     return np.sqrt(np.min([np.roll(v2, -j) + 2 * 25.0 * j * ds for j in range(int(400 / ds))], axis=0))
 
 
-LOOK = [0, 8, 16, 25, 35, 45, 57, 70, 85, 100, 120, 140, 165, 190, 220, 250, 290, 330, 380, 430]
+LOOK = [0, 8, 16, 25, 35, 45, 57, 70, 85, 100, 120, 140, 165, 190, 220, 250, 290, 330, 380, 430]      # m ahead; the last stretch ends at 480
 
 
 class Sim:
     DT, SUB = 0.1, 4
-    OBS = 7 + 3 * len(LOOK)
+    OBS = 7 + 4 * len(LOOK)
     ACT = 2                        # steering, throttle(+)/brake(-)
 
     def __init__(self, names: list[str], n: int, device="cuda", car: Car = Car(), seed: int = 0):
@@ -81,6 +82,23 @@ class Sim:
         self.off = torch.cumsum(self.len, 0) - self.len
         self.ds = torch.tensor([t["ds"] for t in T], dtype=torch.float32, device=self.dev)
         self.vref = torch.tensor(np.concatenate([start_speed(t, car) for t in T]), dtype=torch.float32, device=self.dev)
+        # road ahead as stretches, not points: mean and sharpest curvature between one look-ahead distance
+        # and the next, so that a short corner can't hide between two points (it could until run 2)
+        mean, peak = [], []
+        for t in T:
+            k, m = t["k"], len(t["k"])
+            e = np.r_[LOOK, 480] / t["ds"]
+            lo, hi = np.floor(e[:-1]).astype(int), np.maximum(np.ceil(e[1:]).astype(int), np.floor(e[:-1]).astype(int) + 1)
+            kk = np.r_[k, k, k][:m + hi.max() + 1]
+            cs = np.r_[0, np.cumsum(kk)]
+            i = np.arange(m)
+            mean.append(np.stack([(cs[i + b] - cs[i + a]) / (b - a) for a, b in zip(lo, hi)], 1))
+            pk = []
+            for a, b in zip(lo, hi):
+                f = maximum_filter1d(np.abs(k), b - a, mode="wrap", origin=-((b - a) // 2))
+                pk.append(np.roll(f, -a))
+            peak.append(np.stack(pk, 1))
+        self.kmean, self.kpeak = (torch.tensor(np.concatenate(x), dtype=torch.float32, device=self.dev) for x in (mean, peak))
         self.look = torch.tensor(LOOK, dtype=torch.float32, device=self.dev)
         self.win = torch.arange(-3, 9, device=self.dev)
         self.track = torch.arange(n, device=self.dev) % len(names)
@@ -101,6 +119,7 @@ class Sim:
         r = lambda: torch.rand(self.n, device=self.dev, generator=self.rng)  # noqa: E731
         s = r() * self.len[self.track] * self.ds[self.track] if s is None else s
         i = self.at(s)
+        s = (i - self.off[self.track]) * self.ds[self.track]      # exactly on the map point it is placed at
         e = (r() * 1.4 - 0.7) * torch.minimum(self.wl[i], self.wr[i]) if e is None else e
         v = self.vref[i] * (0.3 + 0.65 * r()) if v is None else v
         nrm = torch.stack([-torch.sin(self.psi[i]), torch.cos(self.psi[i])], 1)
@@ -115,7 +134,7 @@ class Sim:
         d = torch.remainder(self.h - self.psi[i] + torch.pi, 2 * torch.pi) - torch.pi
         a = self.at(self.s[:, None] + self.look)
         return torch.cat([torch.stack([self.v / 50 - 1, self.e / 6, torch.sin(d) * 3, torch.cos(d), self.q], 1),
-                          self.last, self.k[a] * 40, self.wl[a] / 6 - 1, self.wr[a] / 6 - 1], 1)
+                          self.last, self.kmean[i] * 40, self.kpeak[i] * 20, self.wl[a] / 6 - 1, self.wr[a] / 6 - 1], 1)
 
     def step(self, act):
         """Returns progress along the centreline this step (m) and the off-track mask."""

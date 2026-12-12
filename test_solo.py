@@ -17,6 +17,10 @@ Run 2, written down before its driver finished training: 400 random circuits add
 also mirrored and reversed, and three real circuits (tracks.DEV) held back to pick the driver. Same
 circuits, measures and pass mark; the trained gap is over the ten real training circuits. Because
 run 1 was seen first, run 2 is a second look at the same three circuits, not a fresh test.
+That driver (solo2) was never run on the unseen circuits: it finished only 1 of 3 DEV circuits, because
+it saw the road ahead as points up to 50 m apart and short corners fell between them. Run 2 is
+therefore made with solo3, which sees the road ahead without gaps and also trains on tighter random
+corners. Both changes came from the training and DEV circuits only. Written before solo3 finished.
 
   python test_solo.py --run solo
 """

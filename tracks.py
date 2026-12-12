@@ -81,7 +81,7 @@ def random_circuit(seed: int) -> tuple[np.ndarray, np.ndarray]:
         turn = np.pi - inner
         if turn < 0.03:
             continue
-        t = min(np.exp(r.uniform(np.log(12), np.log(380))) * np.tan(turn / 2), 0.47 * la, 0.47 * lc)
+        t = min(np.exp(r.uniform(np.log(8), np.log(380))) * np.tan(turn / 2), 0.47 * la, 0.47 * lc)
         rad = t / np.tan(turn / 2)
         mid = (ua + uc) / max(np.hypot(*(ua + uc)), 1e-9)
         o = b + mid * np.hypot(rad, t)
@@ -112,9 +112,9 @@ def load(name: str) -> dict:
         return {"name": name, "xy": xy, "psi": psi, "k": k, "wr": w[:, 0], "wl": w[:, 1], "L": L, "ds": L / len(xy)}
     if name.startswith("random:"):
         seed = int(name[7:])
-        while True:       # skip shapes with a kink or a corner tighter than the road is wide
+        while True:       # skip shapes with a kink or a corner whose centre lies on the road
             xy, psi, k, w, L = closed_spline(*random_circuit(seed))
-            if 1 / np.abs(k).max() > 7 and np.all(np.maximum(k * w[:, 1], -k * w[:, 0]) < 0.9):
+            if 1 / np.abs(k).max() > 5.5 and np.all(np.maximum(k * w[:, 1], -k * w[:, 0]) < 1.0):
                 break
             seed += 100_000
         return {"name": name, "xy": xy, "psi": psi, "k": k, "wr": w[:, 0], "wl": w[:, 1], "L": L, "ds": L / len(xy)}
