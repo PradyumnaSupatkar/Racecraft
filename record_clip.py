@@ -12,6 +12,7 @@ import glob
 import json
 import os
 import shutil
+import struct
 import subprocess
 import tempfile
 import urllib.request
@@ -135,30 +136,52 @@ async def draw_frames(tab, track, old, new, out, check):
     return k
 
 
-async def encode(tab, n, frames_url, out):
-    """Play the frames into Chrome's own H.264 recorder at the right pace."""
+def mp4(samples, avcc):
+    """A plain MP4 around H.264 samples [(is key frame, bytes)], every frame shown for exactly 1/FPS s."""
+    u32, u16 = (lambda *v: struct.pack(f">{len(v)}I", *v)), (lambda *v: struct.pack(f">{len(v)}H", *v))
+    box = lambda t, *p: u32(8 + sum(map(len, p))) + t + b"".join(p)  # noqa: E731
+    n, unit = len(samples), u32(0x10000, 0, 0, 0, 0x10000, 0, 0, 0, 0x40000000)
+    ftyp = box(b"ftyp", b"isom", u32(512), b"isomiso2avc1mp41")
+    avc1 = box(b"avc1", bytes(6), u16(1), bytes(16), u16(W, H), u32(0x480000, 0x480000, 0), u16(1), bytes(32), u16(24, 0xFFFF), box(b"avcC", avcc))
+
+    def moov(start):
+        stbl = box(b"stbl", box(b"stsd", u32(0, 1), avc1), box(b"stts", u32(0, 1, n, 1)),
+                   box(b"stss", u32(0, sum(k for k, _ in samples), *[i + 1 for i, (k, _) in enumerate(samples) if k])),
+                   box(b"stsc", u32(0, 1, 1, n, 1)), box(b"stsz", u32(0, 0, n, *[len(x) for _, x in samples])), box(b"stco", u32(0, 1, start)))
+        minf = box(b"minf", box(b"vmhd", u32(1, 0, 0)), box(b"dinf", box(b"dref", u32(0, 1), box(b"url ", u32(1)))), stbl)
+        mdia = box(b"mdia", box(b"mdhd", u32(0, 0, 0, FPS, n), u16(0x55C4, 0)), box(b"hdlr", u32(0, 0), b"vide", bytes(12), b"video\0"), minf)
+        tkhd = box(b"tkhd", u32(3, 0, 0, 1, 0, n, 0, 0), u16(0, 0, 0, 0), unit, u32(W << 16, H << 16))
+        mvhd = box(b"mvhd", u32(0, 0, 0, FPS, n, 0x10000), u16(0x100, 0), u32(0, 0), unit, bytes(24), u32(2))
+        return box(b"moov", mvhd, box(b"trak", tkhd, mdia))
+    return ftyp + moov(len(ftyp) + len(moov(0)) + 8) + box(b"mdat", *[x for _, x in samples])
+
+
+async def encode(tab, n, frames_url, out, mbps):
+    """Encode the frames with Chrome's H.264 encoder, one by one, so none can be dropped."""
     await tab.call("Page.navigate", url=f"{frames_url}/blank.html")
     await asyncio.sleep(1)
-    data = await tab.js(f"""
-      const c = document.createElement('canvas'); c.width = {W}; c.height = {H}; const x = c.getContext('2d'); document.body.append(c);
-      const get = async (i) => createImageBitmap(await (await fetch(String(i).padStart(5, '0') + '.jpg')).blob());
-      const q = []; for (let i = 0; i < 30; i++) q.push(get(i)); x.drawImage(await q[0], 0, 0);
-      const type = ['video/mp4;codecs=avc1.640028', 'video/mp4', 'video/webm;codecs=vp9'].find((t) => MediaRecorder.isTypeSupported(t));
-      const s = c.captureStream(0), r = new MediaRecorder(s, {{ mimeType: type, videoBitsPerSecond: 14e6 }}), parts = [];
-      r.ondataavailable = (e) => parts.push(e.data); const end = new Promise((k) => r.onstop = k); r.start();
-      const t0 = performance.now(); let late = 0;
+    r = await tab.js(f"""
+      const parts = [], meta = []; let desc = null, bad = null;
+      const e = new VideoEncoder({{ error: (x) => bad = x, output: (c, m) => {{ const b = new Uint8Array(c.byteLength); c.copyTo(b); parts.push(b);
+        meta.push([c.type === 'key', b.length, c.timestamp]); if (m.decoderConfig?.description) desc = new Uint8Array(m.decoderConfig.description.slice(0)); }} }});
+      e.configure({{ codec: 'avc1.640028', width: {W}, height: {H}, framerate: {FPS}, bitrate: {mbps}e6, latencyMode: 'quality', avc: {{ format: 'avc' }} }});
       for (let i = 0; i < {n}; i++) {{
-        const b = await q[i % 30]; if (i + 30 < {n}) q[i % 30] = get(i + 30);
-        const w = t0 + i * {1000 / FPS} - performance.now(); if (w > 0) await new Promise((k) => setTimeout(k, w)); else late = Math.max(late, -w);
-        x.drawImage(b, 0, 0); b.close(); s.getVideoTracks()[0].requestFrame();
+        const b = await createImageBitmap(await (await fetch(String(i).padStart(5, '0') + '.jpg')).blob());
+        const f = new VideoFrame(b, {{ timestamp: Math.round(i * 1e6 / {FPS}) }}); e.encode(f, {{ keyFrame: i % {2 * FPS} === 0 }}); f.close(); b.close();
+        while (e.encodeQueueSize > 4) await new Promise((k) => setTimeout(k, 2));
+        if (bad) throw bad;
       }}
-      await new Promise((k) => setTimeout(k, 60)); r.stop(); await end;
-      const u = new Uint8Array(await new Blob(parts).arrayBuffer()); let t = ''; for (let i = 0; i < u.length; i += 32768) t += String.fromCharCode(...u.subarray(i, i + 32768));
-      return {{ type, late, data: btoa(t) }};""")
-    path = out + (".mp4" if "mp4" in data["type"] else ".webm")
-    with open(path, "wb") as f:
-        f.write(base64.b64decode(data["data"]))
-    print(f"{path}: {os.path.getsize(path) / 1e6:.1f} MB, {n / FPS:.1f} s, {data['type']}, worst frame {data['late']:.0f} ms late")
+      await e.flush(); if (bad) throw bad;
+      const b64 = async (x) => (await new Promise((k) => {{ const f = new FileReader(); f.onload = () => k(f.result); f.readAsDataURL(new Blob(x)); }})).split(',')[1];
+      return {{ meta, desc: await b64([desc]), data: await b64(parts) }};""")
+    data, samples, p = base64.b64decode(r["data"]), [], 0
+    assert len(r["meta"]) == n and all(b[2] > a[2] for a, b in zip(r["meta"], r["meta"][1:])), "frames missing or out of order"
+    for key, size, _ in r["meta"]:
+        samples.append((key, data[p:p + size]))
+        p += size
+    with open(out + ".mp4", "wb") as f:
+        f.write(mp4(samples, base64.b64decode(r["desc"])))
+    print(f"{out}.mp4: {os.path.getsize(out + '.mp4') / 1e6:.1f} MB, {n} frames, {n / FPS:.1f} s")
 
 
 async def main():
@@ -210,7 +233,8 @@ async def main():
             tab = Tab(ws)
             n = await draw_frames(tab, a.track, old, new, out, a.check)
             if not a.check:
-                await encode(tab, n, "http://127.0.0.1:8794", os.path.join(media, "racecraft_live_training"))
+                for tag, mbps in (("", 12), ("_small", 1.6)):
+                    await encode(tab, n, "http://127.0.0.1:8794", os.path.join(media, "racecraft_live_training" + tag), mbps)
     finally:
         chrome.terminate()
         server.terminate()
