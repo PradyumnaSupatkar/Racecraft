@@ -1,0 +1,16 @@
+fitted on 6 circuits: mu 2.0, cla 5.5; mean error 1.2%
+
+Austin       fit   sim  92.94  real pole  92.33  +0.7%  top 345 km/h  slowest 40
+Budapest     fit   sim  75.45  real pole  74.89  +0.7%  top 339 km/h  slowest 52
+MexicoCity   check sim  77.60  real pole  75.59  +2.7%  top 347 km/h  slowest 51
+Montreal     check sim  74.82  real pole  70.90  +5.5%  top 345 km/h  slowest 52
+Monza        fit   sim  78.57  real pole  78.79  -0.3%  top 348 km/h  slowest 53
+Sakhir       fit   sim  86.74  real pole  89.17  -2.7%  top 345 km/h  slowest 35
+SaoPaulo     check sim  67.50  real pole  69.51  -2.9%  top 347 km/h  slowest 75
+Shanghai     check sim  89.21  real pole  90.64  -1.6%  top 348 km/h  slowest 29
+Silverstone  check sim  84.99  real pole  84.89  +0.1%  top 344 km/h  slowest 39
+Spa          fit   sim  98.23  real pole 100.56  -2.3%  top 349 km/h  slowest 50
+Spielberg    fit   sim  64.17  real pole  63.97  +0.3%  top 340 km/h  slowest 49
+Suzuka       check sim  83.01  real pole  86.98  -4.6%  top 347 km/h  slowest 58
+
+mean error on the 6 circuits not used for fitting: 2.9%
