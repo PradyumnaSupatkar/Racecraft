@@ -34,11 +34,26 @@ computed minimum-curvature line driven at the limit of the same physics; negativ
   road without gaps (short corners used to fall between two sample points); and three more circuits
   held back to pick the driver. Training longer brought the memorising back: the last version finishes
   33% of laps on those three circuits, the picked one 99%.
-- **Limits:** run 2 is a second look at the same three circuits, not a fresh test, and it is one seed.
+- **Limits:** run 2 is a second look at the same three circuits, not a fresh test.
   The computed line is a common shortcut, not the fastest possible lap, so beating it is expected of
   a good driver. Lap times are the simulator's, not comparable with real drivers.
 
-Reports: `reports/test_solo_run1.txt`, `reports/test_solo_run2.txt`.
+**Was run 2 luck?** Two repeats with the same settings and other random seeds, written down before they
+were trained and each tested once:
+
+| Seed | Silverstone | Sao Paulo | Suzuka | Mean gap, unseen | Result |
+|---|---|---|---|---|---|
+| 0 (run 2) | -4.4% | -0.5% | +0.1% | -1.6% | pass |
+| 1 | -2.4% | +2.0% | +1.8% | +0.4% | pass |
+| 2 | -5.6% | -1.8% | **went off** | -3.7% (two circuits) | **fail** |
+
+Two of three seeds pass, with 8 of 9 clean laps on unseen circuits. The method usually carries over to new
+circuits, but not every time: seed 2 is the fastest driver and the one that never gets round Suzuka. Both
+repeats are also shaky at Monza, which they train on (65% and 41% full laps). Picking the driver on one lap
+of three circuits does not see that, so the next stage needs a stricter pick.
+
+Reports: `reports/test_solo_run1.txt`, `reports/test_solo_run2.txt`, `reports/test_solo3_s1.txt`,
+`reports/test_solo3_s2.txt`.
 
 ## Run it
 

@@ -1,0 +1,22 @@
+driver: solo3_s2, iteration 1400, seed 2
+
+circuit                  line  driver     gap  full laps
+Austin       trained    92.94   91.84   -1.2%  99%
+Budapest     trained    75.45   74.66   -1.0%  98%
+Catalunya    trained    75.41   75.10   -0.4%  100%
+Melbourne    trained    85.58   81.00   -5.4%  95%
+MexicoCity   trained    77.60   75.32   -2.9%  97%
+Monza        trained    78.57   77.20   -1.7%  41%
+Sakhir       trained    86.74   86.06   -0.8%  100%
+Spa          trained    98.23   98.90   +0.7%  97%
+Spielberg    trained    64.17   63.30   -1.4%  100%
+YasMarina    trained   101.80  101.40   -0.4%  99%
+Montreal     picked     74.82   72.40   -3.2%  98%
+Shanghai     picked     89.21   89.70   +0.6%  100%
+Zandvoort    picked     70.60   70.02   -0.8%  100%
+Silverstone  unseen     84.99   80.20   -5.6%  100%
+SaoPaulo     unseen     67.50   66.30   -1.8%  100%
+Suzuka       unseen     83.01     nan   off  0%
+
+mean gap to the line: trained -1.5%, unseen -3.7%; clean flying laps on unseen circuits 2/3
+FAIL
