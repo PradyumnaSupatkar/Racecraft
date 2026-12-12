@@ -1,0 +1,67 @@
+"""Stage 1 test: does the driver cope with circuits it never trained on?
+
+Fixed before the final driver was run on them:
+  circuits   Silverstone, SaoPaulo, Suzuka (tracks.HELD_OUT)
+  driver     checkpoints/<run>/best.pt, chosen on the training circuits only
+  measures   1. flying lap with no exploration noise, against the computed racing line driven at the
+                limit of the same physics (the same measure on training circuits for comparison)
+             2. reliability: 200 cars per circuit from random places and speeds, share that cover one
+                full lap's distance without leaving the track
+  passes if  every unseen circuit gets a clean flying lap, and the mean gap to the line there is
+             within 2 percentage points of the training circuits' gap
+Disclosure: an early 4-minute test driver was shown on these circuits while building the viewer.
+Nothing was changed because of it.
+
+  python test_solo.py --run solo
+"""
+import argparse
+
+import torch
+
+import tracks
+from sim import Car, Sim, profile
+from train import Policy, lap_times
+
+
+@torch.no_grad()
+def reliability(net, names, per=200):
+    sim = Sim(names, per * len(names), "cuda", seed=123)
+    L = (sim.len * sim.ds)[sim.track]
+    alive = torch.ones(sim.n, dtype=torch.bool, device=sim.dev)
+    done = ~alive
+    for _ in range(2500):
+        _, off = sim.step(net.pi(sim.obs()))
+        alive &= ~(off & ~done)
+        done |= alive & (sim.dist >= L)
+        if bool((done | ~alive).all()):
+            break
+    return {n: float(done[sim.track == i].float().mean()) for i, n in enumerate(names)}
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--run", default="solo")
+    a = ap.parse_args()
+    ck = torch.load(f"checkpoints/{a.run}/best.pt", map_location="cuda", weights_only=False)
+    net = Policy().cuda()
+    net.load_state_dict(ck["model"])
+    laps, rel = lap_times(net, tracks.ALL), reliability(net, tracks.ALL)
+    out, gaps = [f"driver: {a.run}, iteration {ck['iter']}, seed {ck['args']['seed']}", "",
+                 f"{'circuit':12s} {'':8s} {'line':>7s} {'driver':>7s} {'gap':>7s}  full laps"], {True: [], False: []}
+    for n in tracks.TRAIN + tracks.HELD_OUT:
+        ref, lap, h = profile(tracks.racing_line(n), Car())[1], laps[n], n in tracks.HELD_OUT
+        gap = lap / ref - 1 if lap else None
+        gaps[h].append(gap)
+        out.append(f"{n:12s} {'unseen' if h else 'trained':8s} {ref:7.2f} {lap or float('nan'):7.2f} "
+                   f"{'  off' if gap is None else f'{gap:+7.1%}'}  {rel[n]:.0%}")
+    mean = {h: sum(g for g in v if g is not None) / max(1, sum(g is not None for g in v)) for h, v in gaps.items()}
+    clean = sum(g is not None for g in gaps[True])
+    ok = clean == len(gaps[True]) and mean[True] - mean[False] <= 0.02
+    out += ["", f"mean gap to the line: trained {mean[False]:+.1%}, unseen {mean[True]:+.1%}; "
+            f"clean flying laps on unseen circuits {clean}/{len(gaps[True])}", "PASS" if ok else "FAIL"]
+    print("\n".join(out))
+    open(f"reports/test_{a.run}.txt", "w").write("\n".join(out) + "\n")
+
+
+if __name__ == "__main__":
+    main()
