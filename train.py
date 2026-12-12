@@ -75,6 +75,7 @@ def main():
     ap.add_argument("--off", type=float, default=10.0, help="penalty for leaving the track")
     ap.add_argument("--random", type=int, default=400, help="number of random circuits")
     ap.add_argument("--seed", type=int, default=0)
+    ap.add_argument("--resume", action="store_true", help="carry on from <out>/state.pt if it exists")
     ap.add_argument("--out", default="checkpoints/solo")
     ap.add_argument("--snap", type=int, nargs="*", default=[10, 30, 60, 120, 250, 500], help="keep these stages of learning")
     a = ap.parse_args()
@@ -89,13 +90,38 @@ def main():
     buf = lambda *s: torch.zeros(T, B, *s, device="cuda")  # noqa: E731
     O, A, LP, R, D, V = buf(Sim.OBS), buf(2), buf(), buf(), buf(), buf()
     OFF, PROG = buf(), buf()
-    t0, log = time.time(), open(os.path.join(a.out, "log.jsonl"), "w")
-    best = 1e9
+    best, first, spent = 1e9, 1, 0.0
+    state = os.path.join(a.out, "state.pt")
+    # everything that changes during training, so a resumed run carries on exactly where it stopped
+    cars = ("p", "h", "v", "q", "s", "e", "dist", "last")
+    if a.resume and os.path.exists(state):
+        z = torch.load(state, map_location="cuda", weights_only=False)
+        same = lambda d: {k: v for k, v in d.items() if k not in ("resume", "out")}  # noqa: E731
+        if same(z["args"]) != same(vars(a)):
+            raise SystemExit(f"settings differ from the saved run: {z['args']}")
+        net.load_state_dict(z["net"])
+        opt.load_state_dict(z["opt"])
+        for k in cars:
+            setattr(sim, k, z["cars"][k])
+        sim.rng.set_state(z["rng"][0].cpu())
+        torch.cuda.set_rng_state(z["rng"][1].cpu())
+        torch.set_rng_state(z["rng"][2].cpu())
+        best, first, spent = z["best"], z["iter"] + 1, z["spent"]
+        print(f"resumed after iteration {z['iter']}", flush=True)
+    t0, log = time.time() - spent, open(os.path.join(a.out, "log.jsonl"), "a" if first > 1 else "w")
+
+    def checkpoint(it):
+        tmp = state + ".tmp"        # written aside first: a power cut can't leave a broken file
+        torch.save({"net": net.state_dict(), "opt": opt.state_dict(), "cars": {k: getattr(sim, k) for k in cars},
+                    "rng": (sim.rng.get_state(), torch.cuda.get_rng_state(), torch.get_rng_state()), "best": best,
+                    "iter": it, "spent": time.time() - t0, "args": vars(a)}, tmp)
+        os.replace(tmp, state)
 
     def save(name, it):
         torch.save({"model": net.state_dict(), "iter": it, "args": vars(a), "car": vars(Car())}, os.path.join(a.out, name))
-    save("iter0.pt", 0)
-    for it in range(1, a.iters + 1):
+    if first == 1:
+        save("iter0.pt", 0)
+    for it in range(first, a.iters + 1):
         frac = 1 - (it - 1) / a.iters
         for g in opt.param_groups:
             g["lr"] = a.lr * max(frac, 0.05)
@@ -161,6 +187,7 @@ def main():
                 best = score
                 save("best.pt", it)
             save("last.pt", it)
+            checkpoint(it)
 
 
 if __name__ == "__main__":

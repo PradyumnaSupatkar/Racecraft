@@ -24,8 +24,8 @@ corners. Both changes came from the training and DEV circuits only. Written befo
 
 Repeats, written down before they were trained: seeds 1 and 2 (solo3_s1, solo3_s2) with solo3's exact
 settings. Each is tested once with best.pt and reported whatever it shows; no seed is dropped.
-Change: seed 2 was called off by the owner while seed 1 was still training, before any result of
-either was tested. Seed 1 is tested and reported as planned.
+Change: seed 1 was stopped at iteration 1000 to free the laptop, before it was tested, and seed 2 had
+not started. Both run again from the start with repeats.py; the rule above is unchanged.
 
   python test_solo.py --run solo
 """
