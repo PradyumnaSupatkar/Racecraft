@@ -22,6 +22,9 @@ it saw the road ahead as points up to 50 m apart and short corners fell between 
 therefore made with solo3, which sees the road ahead without gaps and also trains on tighter random
 corners. Both changes came from the training and DEV circuits only. Written before solo3 finished.
 
+Repeats, written down before they were trained: seeds 1 and 2 (solo3_s1, solo3_s2) with solo3's exact
+settings. Each is tested once with best.pt and reported whatever it shows; no seed is dropped.
+
   python test_solo.py --run solo
 """
 import argparse
