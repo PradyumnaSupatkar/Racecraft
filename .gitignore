@@ -8,3 +8,6 @@ runs/
 data/
 !viewer/data/
 .claude/
+
+# Local working notes
+PLAN.md
