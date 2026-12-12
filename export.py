@@ -39,6 +39,16 @@ def runs(ckpt, names, e0, seconds=240):
     return out
 
 
+def car_doc(it, r, end, per):
+    """One car's recording for the viewer, cut after `end` time steps."""
+    q = r["rows"][:end].astype(float)
+    return {"iter": it, "msteps": round(it * per / 1e6, 1), "cross": [round(c, 2) for c in r["cross"] if c / Sim.DT < end],
+            "off": r["off"] and len(r["rows"]) <= end,
+            "x": q[:, 0].round(2).tolist(), "y": q[:, 1].round(2).tolist(), "h": q[:, 2].round(4).tolist(),
+            "v": q[:, 3].round(1).tolist(), "a": q[:, 4].round(2).tolist(), "q": q[:, 5].round(2).tolist(),
+            "d": q[:, 6].round(1).tolist()}
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--ckpt", default="checkpoints/solo")
@@ -61,13 +71,7 @@ def main():
         end = int((last["cross"][1] if len(last["cross"]) > 1 else 200) / Sim.DT) + 15
         for s in stages:
             r = s["runs"][n]
-            q = r["rows"][:end]
-            cr = [round(c, 2) for c in r["cross"] if c / Sim.DT < end]
-            cars.append({"iter": s["iter"], "msteps": round(s["iter"] * per / 1e6, 1), "cross": cr,
-                         "off": r["off"] and len(r["rows"]) <= end,
-                         "x": q[:, 0].round(2).tolist(), "y": q[:, 1].round(2).tolist(), "h": q[:, 2].round(4).tolist(),
-                         "v": q[:, 3].round(1).tolist(), "a": q[:, 4].round(2).tolist(), "q": q[:, 5].round(2).tolist(),
-                         "d": q[:, 6].round(1).tolist()})
+            cars.append(car_doc(s["iter"], r, end, per))
         doc = {"name": n, "held_out": n in tracks.HELD_OUT, "L": round(t["L"], 1), "dt": Sim.DT, "ref": round(ref, 2),
                "cx": t["xy"][:, 0].round(2).tolist(), "cy": t["xy"][:, 1].round(2).tolist(), "psi": t["psi"].round(4).tolist(),
                "k": t["k"].round(5).tolist(), "wl": t["wl"].round(2).tolist(), "wr": t["wr"].round(2).tolist(),

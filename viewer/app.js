@@ -4,7 +4,7 @@ import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 
 const $ = (id) => document.getElementById(id);
 const COLORS = ["#8d99a6", "#e7a21a", "#d2402b", "#2f6fd0", "#0fa36b"];
-const st = { doc: null, cars: [], sel: 0, t: 0, end: 1, play: true, rate: 1, cam: "chase" };
+const st = { doc: null, cars: [], sel: 0, t: 0, end: 1, play: true, rate: 1, cam: "chase", live: false, status: null };
 
 const renderer = new THREE.WebGLRenderer({ canvas: $("scene"), antialias: true });
 renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
@@ -184,21 +184,67 @@ function at(c, t) {
   return s;
 }
 
+const getJson = async (path) => { const r = await fetch(`data/${path}`, { cache: "no-store" }); if (!r.ok) throw new Error(`${path}: ${r.status}`); return r.json(); };
+const tint = (i, n) => COLORS[COLORS.length - n + i];      // the newest driver is always green
+const lapOf = (c) => (st.live ? c.cross[0] : c.cross.length > 1 ? c.cross[1] - c.cross[0] : undefined);
+const doneAt = (c) => (st.live ? c.cross[0] : c.cross[1]);
+
+// put a set of recordings on the start line
+function setCars(cars) {
+  st.cars.forEach((c) => { scene.remove(c.m.car); c.m.car.traverse((o) => { o.geometry?.dispose(); o.material?.dispose(); }); });
+  st.cars = cars.map((c, i) => { const m = buildCar(tint(i, cars.length)); scene.add(m.car); return { ...c, color: tint(i, cars.length), m }; });
+  st.end = Math.max(...cars.map((c) => (c.x.length - 1) * st.doc.dt)) + 1;
+  st.t = 0; st.sel = cars.length - 1; st.snap = true;
+  const top = st.live ? "Newest version" : "Fully trained";
+  $("tower").innerHTML = st.cars.map((c, i) => `<button class="row" data-i="${i}"><i style="background:${c.color}"></i><span>${i === st.cars.length - 1 ? top : `After ${c.msteps} M steps`}<small></small></span><output></output></button>`).join("");
+  $("tower").querySelectorAll(".row").forEach((b) => (b.onclick = () => { st.sel = +b.dataset.i; st.snap = true; }));
+}
+
+// live mode: live.py writes a new set of recordings for each version the trainer saves
+function showStatus() {
+  const s = st.status, p = $("progress");
+  p.hidden = !st.live;
+  if (!st.live) return;
+  if (!s) { $("note").textContent = "No training run to follow. Start live.py beside the trainer."; p.hidden = true; return; }
+  const idle = Date.now() / 1000 - s.saved > 420, done = s.iter >= s.iters;
+  p.querySelector("u").style.width = `${(s.iter / s.iters) * 100}%`;
+  p.querySelector("span").textContent = `${s.msteps} M of ${Math.round((s.msteps / s.iter) * s.iters)} M practice steps`;
+  const lap = st.history?.filter((h) => h[1]), first = lap?.[0], now = lap?.at(-1);
+  const gain = first && now && first[0] !== now[0] ? ` First lap here: ${fmt(first[1])} at ${Math.round((first[0] * s.msteps) / s.iter)} M steps, ${fmt(now[1])} now.` : "";
+  const where = s.practice.includes($("track").value) ? "It never trains on this circuit." : "This is one of its training circuits.";
+  $("note").textContent = `${done ? "Training finished." : idle ? "Training is paused." : `Training now, ${Math.round(s.minutes)} minutes in.`} ${where}${gain}`;
+  $("tower").classList.toggle("next", s.iter > (st.shown ?? s.iter));
+}
+async function poll() {
+  if (!st.live) return;
+  try { st.status = await getJson("live/status.json"); } catch { st.status = null; }
+  showStatus();
+}
+setInterval(poll, 4000);
+
+async function liveCars(name) {
+  const d = await getJson(`live/${name}.json`);
+  st.shown = d.iter; st.history = d.history;
+  return d.cars;
+}
+let swapping = false;
+async function nextVersion() {       // between races: bring in the newest version if there is one
+  if (swapping || !st.live || !st.status || st.status.iter <= st.shown) return;
+  swapping = true;
+  try { setCars(await liveCars(st.doc.name)); showStatus(); } finally { swapping = false; }
+}
+
 async function load(name) {
   $("loading").classList.remove("gone");
-  const d = await (await fetch(`data/${name}.json`)).json();
+  const d = await getJson(`${name}.json`), cars = st.live ? await liveCars(name) : d.cars;
   if (world) { scene.remove(world); world.traverse((o) => { o.geometry?.dispose(); if (o.material) { o.material.map?.dispose(); o.material.dispose(); } }); }
-  st.cars.forEach((c) => scene.remove(c.m.car));
   st.doc = d;
   world = buildWorld(d); scene.add(world);
-  st.cars = d.cars.map((c, i) => { const m = buildCar(COLORS[i % COLORS.length]); scene.add(m.car); return { ...c, m }; });
-  st.end = Math.max(...d.cars.map((c) => (c.x.length - 1) * d.dt)) + 1;
-  st.t = 0; st.sel = st.cars.length - 1; st.snap = true;
+  setCars(cars);
   $("note").textContent = d.held_out
     ? "This circuit was kept out of training: the driver has never seen it."
     : "The same driver at five points of its training. Nobody showed it how to drive.";
-  $("tower").innerHTML = st.cars.map((c, i) => `<button class="row" data-i="${i}"><i style="background:${COLORS[i]}"></i><span>${i === st.cars.length - 1 ? "Fully trained" : `After ${c.msteps} M steps`}<small></small></span><output></output></button>`).join("");
-  $("tower").querySelectorAll(".row").forEach((b) => (b.onclick = () => { st.sel = +b.dataset.i; st.snap = true; }));
+  showStatus();
   drawMap();
   $("loading").classList.add("gone");
 }
@@ -252,8 +298,10 @@ const fmt = (s) => (s >= 60 ? `${Math.floor(s / 60)}:${(s % 60).toFixed(2).padSt
 function frame(now) {
   requestAnimationFrame(frame);
   const dt = Math.min((now - (frame.last ?? now)) / 1000, 0.1); frame.last = now;
-  if (!st.doc) return;
-  if (st.play) { st.t += dt * st.rate; if (st.t >= st.end) { st.t = 0; st.snap = true; } }
+  if (st.doc && !st.manual) draw(dt);      // a video recorder sets manual and calls draw itself
+}
+function draw(dt) {
+  if (st.play) { st.t += dt * st.rate; if (st.t >= st.end) { st.t = 0; st.snap = true; nextVersion(); } }
   const states = st.cars.map((c) => at(c, st.t));
   st.cars.forEach((c, i) => {
     const s = states[i], m = c.m;
@@ -269,16 +317,16 @@ function frame(now) {
   renderer.render(scene, camera);
 
   [...$("tower").children].forEach((b, i) => {
-    const c = st.cars[i], s = states[i], L = st.doc.L, lap = c.cross.length > 1 && st.t >= c.cross[1] ? c.cross[1] - c.cross[0] : null;
+    const c = st.cars[i], s = states[i], L = st.doc.L, lap = st.t >= doneAt(c) ? lapOf(c) : null;
     b.classList.toggle("on", i === st.sel); b.classList.toggle("out", s.off);
     b.querySelector("output").textContent = s.off ? "Off" : lap ? fmt(lap) : `${Math.round((s.d % L) / L * 100)}%`;
-    b.querySelector("small").textContent = s.off ? `left the track after ${(c.d[c.d.length - 1] / 1000).toFixed(1)} km` : lap ? `flying lap; computed line ${fmt(st.doc.ref)}` : s.d >= L ? "flying lap" : "first lap";
+    b.querySelector("small").textContent = s.off ? `left the track after ${(c.d[c.d.length - 1] / 1000).toFixed(1)} km` : lap ? (st.live ? "first lap done" : `flying lap; computed line ${fmt(st.doc.ref)}`) : s.d >= L ? "flying lap" : "first lap";
   });
   $("spd").textContent = Math.round(me.v * 3.6);
   $("thr").style.width = `${Math.max(0, me.a) * 100}%`; $("brk").style.width = `${Math.max(0, -me.a) * 100}%`;
   const g = $("grp").style; g.left = `${me.q < 0 ? 50 : 50 - me.q * 50}%`; g.width = `${Math.abs(me.q) * 50}%`;
   const x = $("map").getContext("2d"); x.clearRect(0, 0, 360, 300); x.drawImage(mapBase, 0, 0);
-  states.forEach((s, i) => { const [a, b] = mapXY(s.x, s.y); x.fillStyle = COLORS[i]; x.strokeStyle = "#f4f6f0"; x.lineWidth = 3; x.beginPath(); x.arc(a, b, i === st.sel ? 11 : 7, 0, 7); x.fill(); x.stroke(); });
+  states.forEach((s, i) => { const [a, b] = mapXY(s.x, s.y); x.fillStyle = st.cars[i].color; x.strokeStyle = "#f4f6f0"; x.lineWidth = 3; x.beginPath(); x.arc(a, b, i === st.sel ? 11 : 7, 0, 7); x.fill(); x.stroke(); });
   if (document.activeElement !== $("scrub") || st.play) $("scrub").value = (st.t / st.end) * 1000;
   $("clock").textContent = `${st.t.toFixed(1)} s`;
 }
@@ -290,10 +338,23 @@ $("play").onclick = toggle;
 $("scrub").oninput = (e) => { st.t = (e.target.value / 1000) * st.end; st.snap = true; };
 for (const id of ["rate", "cam"]) $(id).onclick = (e) => { const b = e.target.closest("button"); if (!b) return; [...$(id).children].forEach((x) => x.classList.toggle("on", x === b)); if (id === "rate") st.rate = +b.dataset.v; else { st.cam = b.dataset.v; st.snap = true; } };
 addEventListener("keydown", (e) => { if (e.code === "Space" && !/BUTTON|SELECT/.test(e.target.tagName)) { e.preventDefault(); toggle(); } });
-const list = await (await fetch("data/index.json")).json();
-$("track").innerHTML = list.map((t) => `<option value="${t.name}">${t.name.replace(/([a-z])([A-Z])/g, "$1 $2")}${t.held_out ? " (never seen in training)" : ""}</option>`).join("");
+const list = await getJson("index.json"), q = new URLSearchParams(location.search);
+async function mode(live, want) {
+  st.live = live;
+  if (live) { try { st.status = await getJson("live/status.json"); } catch { st.status = null; } }
+  if (live && !st.status) { st.live = false; $("loading").classList.add("gone"); }
+  [...$("mode").children].forEach((b) => b.classList.toggle("on", (b.dataset.v === "live") === st.live));
+  // test circuits are missing from live mode: a driver still in training has not been tested on them yet
+  const ok = list.filter((t) => !st.live || st.status.tracks.includes(t.name));
+  const tag = (t) => (t.held_out ? " (never seen in training)" : st.live && st.status.practice.includes(t.name) ? " (not trained on)" : "");
+  $("track").innerHTML = ok.map((t) => `<option value="${t.name}">${t.name.replace(/([a-z])([A-Z])/g, "$1 $2")}${tag(t)}</option>`).join("");
+  $("track").value = ok.some((t) => t.name === want) ? want : st.live ? st.status.practice[0] : "Monza";
+  await load($("track").value);
+  if (live && !st.live) $("note").textContent = "No live run found. Start live.py beside the trainer, then press Live again.";
+}
 $("track").onchange = (e) => load(e.target.value);
-const want = new URLSearchParams(location.search).get("track") ?? "Monza";
-$("track").value = want; await load(want);
+$("mode").onclick = (e) => { const b = e.target.closest("button"); if (b) mode(b.dataset.v === "live", $("track").value); };
+await mode(q.has("live"), q.get("track") ?? (q.has("live") ? "" : "Monza"));
+Object.assign(st, { draw, load, setCars, mode });
 window.racecraft = st;
 requestAnimationFrame(frame);

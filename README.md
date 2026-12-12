@@ -51,4 +51,8 @@ python export.py --ckpt checkpoints/solo3 --stages iter10 iter30 iter60 iter250 
 python -m http.server 8793 --directory viewer
 ```
 
+**Watch it learn.** While `train.py` runs, start `python live.py` and open `http://localhost:8793/?live=1`.
+Each version the trainer saves is driven on the CPU and joins the next start, beside earlier versions of
+itself. The three test circuits are left out until a driver has had its test. `record_clip.py` films it.
+
 Needs Python 3.12, PyTorch, NumPy and SciPy.

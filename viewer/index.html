@@ -16,13 +16,17 @@
 <canvas id="scene"></canvas>
 <div id="loading">Building the circuit</div>
 
+<div id="left">
 <section id="head">
   <h1>Racecraft</h1>
+  <div class="seg" id="mode"><button data-v="replay" class="on">Replay</button><button data-v="live">Live training</button></div>
   <select id="track" aria-label="Circuit"></select>
   <p id="note"></p>
+  <div id="progress" hidden><i><u></u></i><span></span></div>
 </section>
 
 <section id="tower" aria-label="Drivers"></section>
+</div>
 
 <section id="dash">
   <canvas id="map" width="360" height="300"></canvas>
