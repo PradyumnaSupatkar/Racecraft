@@ -7,6 +7,7 @@ import os
 
 import numpy as np
 from scipy.interpolate import CubicSpline
+from scipy.ndimage import gaussian_filter1d
 from scipy.optimize import lsq_linear
 from scipy.sparse import diags, vstack
 
@@ -17,6 +18,14 @@ ALL = ["Austin", "Budapest", "Catalunya", "Melbourne", "MexicoCity", "Montreal",
        "SaoPaulo", "Shanghai", "Silverstone", "Spa", "Spielberg", "Suzuka", "YasMarina", "Zandvoort"]
 HELD_OUT = ["Silverstone", "SaoPaulo", "Suzuka"]   # never driven in training
 TRAIN = [t for t in ALL if t not in HELD_OUT]
+DEV = ["Montreal", "Shanghai", "Zandvoort"]        # run 2 on: kept out of training, used to pick the driver
+
+
+def training_set(n_random: int = 400) -> list[str]:
+    """Ten real circuits, each also mirrored and reversed, and random ones."""
+    real = [t for t in TRAIN if t not in DEV]
+    return [v + t for t in real for v in ("", "mirror:", "reverse:", "mirror:reverse:")] * 3 + \
+           [f"random:{i}" for i in range(n_random)]
 
 
 def closed_spline(p: np.ndarray, extra: np.ndarray | None = None, ds: float = DS):
@@ -37,8 +46,78 @@ def closed_spline(p: np.ndarray, extra: np.ndarray | None = None, ds: float = DS
     return sp(u), np.arctan2(d1[:, 1], d1[:, 0]), k, ex, float(s[-1])
 
 
+def random_circuit(seed: int) -> tuple[np.ndarray, np.ndarray]:
+    """Straights joined by corner arcs: a star-shaped polygon with notches and chicanes, each vertex
+    rounded with a random radius. Returns centreline points and (right, left) widths."""
+    r = np.random.default_rng(10_000 + seed)
+    n = int(r.integers(7, 18))
+    ang = np.sort((np.arange(n) + r.uniform(-0.38, 0.38, n)) * 2 * np.pi / n)
+    v = [np.array([np.cos(a) * r.uniform(1.0, 1.7), np.sin(a)]) * r.uniform(0.35, 1.0) for a in ang]
+    v = np.array(v)
+    v *= r.uniform(3200, 6800) / np.hypot(*(np.roll(v, -1, 0) - v).T).sum()
+    p = []
+    for a, b in zip(v, np.roll(v, -1, 0)):
+        p.append(a)
+        d = np.hypot(*(b - a))
+        kind = r.random()
+        if d > 260 and kind < 0.35:           # esses: a run of linked left-right bends
+            u = (b - a) / d
+            w = np.array([-u[1], u[0]])
+            m = int(r.integers(2, max(3, min(7, int(d / r.uniform(70, 150)))) + 1))
+            side = r.choice([-1, 1])
+            p += [a + u * d * (i + 1) / (m + 1) + w * side * (-1) ** i * r.uniform(0.1, 0.4) * d / (m + 1) for i in range(m)]
+        elif d > 320 and kind < 0.6:          # chicane: a short sideways jog
+            u, w = (b - a) / d, np.array([-(b - a)[1], (b - a)[0]]) / d * r.choice([-1, 1])
+            m, j, g = r.uniform(0.35, 0.65) * d, r.uniform(8, 28), r.uniform(28, 75)
+            p += [a + u * (m - g), a + u * m + w * j, a + u * (m + g)] if r.random() < 0.5 else \
+                 [a + u * (m - g / 2), a + u * (m + g / 2) + w * j, a + u * (m + 2 * g) + w * j * 0.5]
+    p = np.array(p)
+    pts = []
+    for i in range(len(p)):
+        a, b, c = p[i - 1], p[i], p[(i + 1) % len(p)]
+        la, lc = np.hypot(*(a - b)), np.hypot(*(c - b))
+        ua, uc = (a - b) / la, (c - b) / lc
+        inner = np.arccos(np.clip(ua @ uc, -1, 1))
+        turn = np.pi - inner
+        if turn < 0.03:
+            continue
+        t = min(np.exp(r.uniform(np.log(12), np.log(380))) * np.tan(turn / 2), 0.47 * la, 0.47 * lc)
+        rad = t / np.tan(turn / 2)
+        mid = (ua + uc) / max(np.hypot(*(ua + uc)), 1e-9)
+        o = b + mid * np.hypot(rad, t)
+        s0 = b + ua * t - o
+        sign = np.sign(np.cross(b - a, c - b))
+        for q in np.linspace(0, turn, max(3, int(rad * turn / 6))) * sign:
+            pts.append(o + np.array([s0[0] * np.cos(q) - s0[1] * np.sin(q), s0[0] * np.sin(q) + s0[1] * np.cos(q)]))
+    pts = np.array(pts)
+    s = np.r_[0, np.cumsum(np.hypot(*np.diff(np.vstack([pts, pts[:1]]), axis=0).T))]
+    m = int(s[-1] / 4)
+    u = np.arange(m) * s[-1] / m
+    xy = np.stack([np.interp(u, s, np.r_[pts[:, k], pts[0, k]]) for k in (0, 1)], 1)
+    xy = gaussian_filter1d(xy, r.uniform(1.6, 3.2), axis=0, mode="wrap")       # corner entries ease in
+    w = r.uniform(4.6, 7.2) + gaussian_filter1d(r.normal(0, 18, (m, 2)), 40, axis=0, mode="wrap")
+    if r.random() < 0.5:
+        xy, w = xy[::-1], w[::-1]
+    return xy.copy(), np.clip(w, 3.8, 9.0)
+
+
 @functools.lru_cache(None)
 def load(name: str) -> dict:
+    if ":" in name and not name.startswith("random:"):
+        how, base = name.split(":", 1)
+        t = load(base)
+        xy, wr, wl = t["xy"], t["wr"], t["wl"]
+        xy, wr, wl = (xy * [1, -1], wl, wr) if how == "mirror" else (xy[::-1], wl[::-1], wr[::-1])
+        xy, psi, k, w, L = closed_spline(xy, np.stack([wr, wl], 1))
+        return {"name": name, "xy": xy, "psi": psi, "k": k, "wr": w[:, 0], "wl": w[:, 1], "L": L, "ds": L / len(xy)}
+    if name.startswith("random:"):
+        seed = int(name[7:])
+        while True:       # skip shapes with a kink or a corner tighter than the road is wide
+            xy, psi, k, w, L = closed_spline(*random_circuit(seed))
+            if 1 / np.abs(k).max() > 7 and np.all(np.maximum(k * w[:, 1], -k * w[:, 0]) < 0.9):
+                break
+            seed += 100_000
+        return {"name": name, "xy": xy, "psi": psi, "k": k, "wr": w[:, 0], "wl": w[:, 1], "L": L, "ds": L / len(xy)}
     raw = np.loadtxt(os.path.join(ROOT, "tracks", name + ".csv"), delimiter=",", comments="#")
     xy, psi, k, w, L = closed_spline(raw[:, :2], raw[:, 2:4])
     return {"name": name, "xy": xy, "psi": psi, "k": k, "wr": w[:, 0], "wl": w[:, 1], "L": L, "ds": L / len(xy)}

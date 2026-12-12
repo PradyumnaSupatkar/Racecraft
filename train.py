@@ -1,4 +1,5 @@
-"""Stage 1: one policy learns to drive every training circuit from scratch (PPO on the GPU).
+"""Stage 1: one policy learns to drive from scratch (PPO on the GPU) on random circuits and on real
+ones, mirrored and reversed too. The best version is picked on three real circuits it never drives.
 
   python train.py --iters 1500 --seed 0
 """
@@ -72,16 +73,18 @@ def main():
     ap.add_argument("--lam", type=float, default=0.95)
     ap.add_argument("--ent", type=float, default=0.002)
     ap.add_argument("--off", type=float, default=10.0, help="penalty for leaving the track")
+    ap.add_argument("--random", type=int, default=400, help="number of random circuits")
     ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--out", default="checkpoints/solo")
     ap.add_argument("--snap", type=int, nargs="*", default=[10, 30, 60, 120, 250, 500], help="keep these stages of learning")
     a = ap.parse_args()
     torch.manual_seed(a.seed)
     os.makedirs(a.out, exist_ok=True)
-    sim = Sim(tracks.TRAIN, a.envs, "cuda", seed=a.seed)
+    names = tracks.training_set(a.random)
+    sim = Sim(names, a.envs, "cuda", seed=a.seed)
     net = Policy().cuda()
     opt = torch.optim.Adam(net.parameters(), lr=a.lr, eps=1e-5)
-    ref = {t: profile(tracks.racing_line(t), Car())[1] for t in tracks.ALL}
+    ref = {t: profile(tracks.racing_line(t), Car())[1] for t in tracks.TRAIN}
     T, B = a.horizon, a.envs
     buf = lambda *s: torch.zeros(T, B, *s, device="cuda")  # noqa: E731
     O, A, LP, R, D, V = buf(Sim.OBS), buf(2), buf(), buf(), buf(), buf()
@@ -141,17 +144,19 @@ def main():
         if it in a.snap:
             save(f"iter{it}.pt", it)
         if it % 50 == 0 or it == 1:
-            lt = lap_times(net, tracks.TRAIN)     # training circuits only: held-out ones are for the final check
-            done = {k: v for k, v in lt.items() if v}
-            gap = sum(v / ref[k] for k, v in done.items()) / len(done) - 1 if done else None
+            lt = lap_times(net, tracks.TRAIN)     # never tracks.HELD_OUT: those are for the final check
+            part = {}
+            for key, sub in (("train", [t for t in tracks.TRAIN if t not in tracks.DEV]), ("dev", tracks.DEV)):
+                g = [lt[t] / ref[t] - 1 for t in sub if lt[t]]
+                part[key] = (len(g), len(sub), round(sum(g) / len(g), 4) if g else None)
             row = {"iter": it, "min": round((time.time() - t0) / 60, 1), "steps_m": round(it * T * B / 1e6, 1),
                    "v_kmh": round(float(sim.v.mean()) * 3.6), "off_per_km": round(float(OFF.sum() / (PROG.sum().clamp(min=1) / 1000)), 3),
-                   "std": [round(x, 2) for x in net.logstd.exp().tolist()], "laps_done": f"{len(done)}/{len(lt)}",
-                   "vs_line": gap and round(gap, 4)}
+                   "std": [round(x, 2) for x in net.logstd.exp().tolist()], 
+                   **{f"{k}_laps": f"{v[0]}/{v[1]}" for k, v in part.items()}, **{f"{k}_vs_line": v[2] for k, v in part.items()}}
             print(json.dumps(row), flush=True)
             log.write(json.dumps(row) + "\n")
             log.flush()
-            score = (len(lt) - len(done)) + (gap if gap is not None else 1)
+            score = sum(v[1] - v[0] + (v[2] if v[2] is not None else 1) * w for v, w in ((part["dev"], 1), (part["train"], 0.01)))
             if score < best:
                 best = score
                 save("best.pt", it)

@@ -12,6 +12,12 @@ Fixed before the final driver was run on them:
 Disclosure: an early 4-minute test driver was shown on these circuits while building the viewer.
 Nothing was changed because of it.
 
+Run 1 (reports/test_solo_run1.txt) failed: 0 of 3. That driver trained on 13 real circuits only.
+Run 2, written down before its driver finished training: 400 random circuits added, ten real ones
+also mirrored and reversed, and three real circuits (tracks.DEV) held back to pick the driver. Same
+circuits, measures and pass mark; the trained gap is over the ten real training circuits. Because
+run 1 was seen first, run 2 is a second look at the same three circuits, not a fresh test.
+
   python test_solo.py --run solo
 """
 import argparse
@@ -48,11 +54,13 @@ def main():
     laps, rel = lap_times(net, tracks.ALL), reliability(net, tracks.ALL)
     out, gaps = [f"driver: {a.run}, iteration {ck['iter']}, seed {ck['args']['seed']}", "",
                  f"{'circuit':12s} {'':8s} {'line':>7s} {'driver':>7s} {'gap':>7s}  full laps"], {True: [], False: []}
-    for n in tracks.TRAIN + tracks.HELD_OUT:
+    dev = tracks.DEV if "random" in ck["args"] else []
+    for n in [t for t in tracks.TRAIN if t not in dev] + dev + tracks.HELD_OUT:
         ref, lap, h = profile(tracks.racing_line(n), Car())[1], laps[n], n in tracks.HELD_OUT
         gap = lap / ref - 1 if lap else None
-        gaps[h].append(gap)
-        out.append(f"{n:12s} {'unseen' if h else 'trained':8s} {ref:7.2f} {lap or float('nan'):7.2f} "
+        if n not in dev:
+            gaps[h].append(gap)
+        out.append(f"{n:12s} {'unseen' if h else 'picked' if n in dev else 'trained':8s} {ref:7.2f} {lap or float('nan'):7.2f} "
                    f"{'  off' if gap is None else f'{gap:+7.1%}'}  {rel[n]:.0%}")
     mean = {h: sum(g for g in v if g is not None) / max(1, sum(g is not None for g in v)) for h, v in gaps.items()}
     clean = sum(g is not None for g in gaps[True])

@@ -56,6 +56,13 @@ def profile(line: dict, car: Car) -> tuple[np.ndarray, float]:
     return v, float(np.sum(2 * ds / (v + np.roll(v, -1))))
 
 
+def start_speed(line: dict, car: Car) -> np.ndarray:
+    """Quick estimate of a speed from which the next 400 m can still be driven (for random starts)."""
+    k, ds = np.abs(line["k"]), line["ds"]
+    v2 = np.minimum(G / np.maximum(k / car.mu - 0.5 * RHO * car.cla / car.mass, 1e-9), 85.0 ** 2)
+    return np.sqrt(np.min([np.roll(v2, -j) + 2 * 25.0 * j * ds for j in range(int(400 / ds))], axis=0))
+
+
 LOOK = [0, 8, 16, 25, 35, 45, 57, 70, 85, 100, 120, 140, 165, 190, 220, 250, 290, 330, 380, 430]
 
 
@@ -73,7 +80,7 @@ class Sim:
         self.len = torch.tensor([len(t["xy"]) for t in T], device=self.dev)
         self.off = torch.cumsum(self.len, 0) - self.len
         self.ds = torch.tensor([t["ds"] for t in T], dtype=torch.float32, device=self.dev)
-        self.vref = torch.tensor(np.concatenate([profile(t, car)[0] for t in T]), dtype=torch.float32, device=self.dev)
+        self.vref = torch.tensor(np.concatenate([start_speed(t, car) for t in T]), dtype=torch.float32, device=self.dev)
         self.look = torch.tensor(LOOK, dtype=torch.float32, device=self.dev)
         self.win = torch.arange(-3, 9, device=self.dev)
         self.track = torch.arange(n, device=self.dev) % len(names)
