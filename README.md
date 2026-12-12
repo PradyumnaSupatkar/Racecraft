@@ -14,3 +14,41 @@ Circuit maps in `tracks/` come from the [TUMFTM racetrack-database](https://gith
 **Physics check** (`physics_check.py`): two numbers (tyre grip and downforce) are fitted to pole times
 on six circuits. On six other circuits the simulated lap is within 2.9% of the real pole on average
 (worst: Montreal, +5.5%).
+
+## Stage 1: learning to drive
+
+One policy (PPO, about 118 million practice steps, roughly 20 minutes on a laptop RTX 3050) learns from reward
+alone: progress along the track, minus a penalty for leaving it. It is never shown a racing line.
+
+**Does it drive, or did it memorise?** Silverstone, Sao Paulo and Suzuka are kept out of training.
+The rules were written down before each run (`test_solo.py`). The gap is the flying lap against a
+computed minimum-curvature line driven at the limit of the same physics; negative means faster.
+
+| | Trained circuits | Unseen circuits: clean laps | Unseen: gap | Unseen: full laps from random starts |
+|---|---|---|---|---|
+| Run 1: 13 real circuits only | -1.9% | **0 of 3** | - | 0-1% |
+| Run 2: random circuits added, view fixed | -0.5% | **3 of 3** | -1.6% | 99-100% |
+
+- **Run 1 memorised.** It was faster on its own circuits and useless on new ones.
+- **What changed for run 2:** 400 random circuits, plus real ones mirrored and reversed; a view of the
+  road without gaps (short corners used to fall between two sample points); and three more circuits
+  held back to pick the driver. Training longer brought the memorising back: the last version finishes
+  33% of laps on those three circuits, the picked one 99%.
+- **Limits:** run 2 is a second look at the same three circuits, not a fresh test, and it is one seed.
+  The computed line is a common shortcut, not the fastest possible lap, so beating it is expected of
+  a good driver. Lap times are the simulator's, not comparable with real drivers.
+
+Reports: `reports/test_solo_run1.txt`, `reports/test_solo_run2.txt`.
+
+## Run it
+
+```
+python physics_check.py          # grip and downforce against real pole times
+python test_sim.py               # simulator checks
+python train.py --iters 2500 --out checkpoints/solo3
+python test_solo.py --run solo3
+python export.py --ckpt checkpoints/solo3 --stages iter10 iter30 iter60 iter250 best
+python -m http.server 8793 --directory viewer
+```
+
+Needs Python 3.12, PyTorch, NumPy and SciPy.

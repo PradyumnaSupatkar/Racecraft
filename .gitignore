@@ -6,7 +6,6 @@ runs/
 *.pt
 *.log
 data/
-!viewer/data/
 .claude/
 
 # Local working notes
