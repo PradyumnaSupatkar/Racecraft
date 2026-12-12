@@ -29,8 +29,9 @@ class Car:
     steer_time: float = 0.30  # s from straight to full cornering grip
     min_radius: float = 9.0   # m
 
-    def grip(self, v):
-        return self.mu * (G + 0.5 * RHO * self.cla * v * v / self.mass)
+    def grip(self, v, wash=0.0):
+        """wash: share of the downforce lost behind another car."""
+        return self.mu * (G + 0.5 * RHO * self.cla * v * v / self.mass * (1 - wash))
 
     def drag(self, v):
         return 0.5 * RHO * self.cda * v * v / self.mass
@@ -107,6 +108,8 @@ class Sim:
         self.h, self.v, self.q = z(), z(), z()       # heading, speed, share of cornering grip in use
         self.s, self.e, self.dist = z(), z(), z()    # along-track position, offset (left +), distance done
         self.last = torch.zeros(n, 2, device=self.dev)
+        self.tow, self.wash = 0.0, 0.0      # shares of drag and downforce lost behind other cars (race.py)
+        self.pace = torch.ones(n, 2, device=self.dev)      # this car's power and grip against the standard car
         self.reset(torch.ones(n, dtype=torch.bool, device=self.dev))
 
     def at(self, s):
@@ -136,23 +139,27 @@ class Sim:
         return torch.cat([torch.stack([self.v / 50 - 1, self.e / 6, torch.sin(d) * 3, torch.cos(d), self.q], 1),
                           self.last, self.kmean[i] * 40, self.kpeak[i] * 20, self.wl[a] / 6 - 1, self.wr[a] / 6 - 1], 1)
 
+    def touch(self, t):
+        """Contact between cars, t seconds into the step. A car on its own has none."""
+
     def step(self, act):
         """Returns progress along the centreline this step (m) and the off-track mask."""
         act = act.clamp(-1, 1)
         c, dt = self.car, self.DT / self.SUB
-        for _ in range(self.SUB):
-            g = c.grip(self.v)
+        for sub in range(self.SUB):
+            g = c.grip(self.v, self.wash) * self.pace[:, 1]
             self.q = self.q + (act[:, 0] - self.q).clamp(-dt / c.steer_time, dt / c.steer_time)
             v2 = self.v * self.v
             k = self.q * torch.minimum(g / v2.clamp(min=1.0), torch.full_like(g, 1 / c.min_radius))
             left = g * torch.sqrt((1 - (v2 * k / g) ** 2).clamp(min=0))
-            push = torch.minimum(c.power / (c.mass * self.v.clamp(min=5)), c.traction * left)
-            a = torch.where(act[:, 1] > 0, act[:, 1] * push, act[:, 1] * left) - c.drag(self.v)
+            push = torch.minimum(c.power * self.pace[:, 0] / (c.mass * self.v.clamp(min=5)), c.traction * left)
+            a = torch.where(act[:, 1] > 0, act[:, 1] * push, act[:, 1] * left) - c.drag(self.v) * (1 - self.tow)
             v0, self.v = self.v, (self.v + a * dt).clamp(min=3.0)
             vm = 0.5 * (v0 + self.v)
             hm = self.h + 0.5 * vm * k * dt
             self.h = self.h + vm * k * dt
             self.p = self.p + (vm * dt)[:, None] * torch.stack([torch.cos(hm), torch.sin(hm)], 1)
+            self.touch((sub + 1) * dt)
         ds = self.ds[self.track]
         base = torch.floor(self.s / ds)
         cand = (base[:, None] + self.win) * ds[:, None]
