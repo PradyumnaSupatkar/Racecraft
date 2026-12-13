@@ -128,7 +128,9 @@ class Planner:
             r = (pv[:, seat] + self.rel * gain) / 10 - 3.0 * c.pay[me] - 1.0 * (c.hit[me] > 0).float() - self.close * tight.any(1).float()
             passed = c.passed[:, seat].float().sum(1) - c.passed[:, :, seat].float().sum(1)
             shove = (c.pushed.view(-1, M).any(1) & ~c.pushed[me]).float()
-            over = off[me] | c.crash
+            # being hit is bad, but only a crash it would be blamed for ends the plan: otherwise the car in
+            # front gives way to anyone who looks like running into it
+            over = off[me] | (c.crash & (c.pay[me] >= c.pay.view(-1, M).amax(1)))
             r = r + passed - 10 * (off[me] & ~c.pushed[me]).float() - 10 * shove
             score += disc * live * r
             live = live * (~over).float()
@@ -138,6 +140,10 @@ class Planner:
         score = score.view(E, K)
         alone = (s.gaps()[:, seat].abs() + 1e6 * (torch.arange(M, device=s.dev) == seat)).amin(1) > 80
         score[alone, 0] += 1e3        # nobody near: just drive
+        # easing off is for a car ahead or alongside, not for one behind: that one has to look out
+        g = s.gaps()[:, seat] + 1e6 * (torch.arange(M, device=s.dev) == seat)
+        free = ~((g > -LENGTH / 2) & (g < 60)).any(1)
+        score[free[:, None] & torch.tensor([o[2] < 1 for o in OPTIONS], device=s.dev)] -= 1e3
         old = self.choice.view(E, M)[:, seat]
         score[torch.arange(E, device=s.dev), old] += self.stick
         best = score.argmax(1)
@@ -154,9 +160,14 @@ class Planner:
     @torch.no_grad()
     def act(self):
         """Actions for all cars now. Call once per simulator step."""
-        for n, seat in enumerate(self.seats):
-            if (self.t + n * EVERY // max(1, len(self.seats))) % EVERY == 0 or self.t == 0:
+        m = len(self.seats)
+        if self.t == 0:                                 # twice round, so nobody plans without knowing the others' plans
+            for seat in self.seats * 2:
                 self.decide(seat)
+        elif m:
+            for n in range(m):                          # cars take turns, and take turns at going first
+                if self.t % EVERY == n * EVERY // m:
+                    self.decide(self.seats[(n + self.t // EVERY) % m])
         a = drive(self.net, self.sim, torch.where(self.road_t > 0, self.lo, -WIDE), torch.where(self.road_t > 0, self.hi, WIDE),
                   torch.where(self.cap_t > 0, self.cap, 1.0))
         self.road_t, self.cap_t, self.t = self.road_t - self.sim.DT, self.cap_t - self.sim.DT, self.t + 1
@@ -164,7 +175,7 @@ class Planner:
 
 
 @torch.no_grad()
-def duel(net, seats=(0,), names=None, races=260, seconds=60, edge=0.0, air=None, seed=77, **kw):
+def duel(net, seats=(0,), names=None, races=520, seconds=60, edge=0.0, air=None, seed=77, **kw):
     """Two-car races on the training and practice circuits; car 0 is measured, half the time from behind.
     A race stops when a car leaves the track or crashes heavily."""
     names = names or tracks.TRAIN
@@ -183,7 +194,7 @@ def duel(net, seats=(0,), names=None, races=260, seconds=60, edge=0.0, air=None,
         eased = torch.where(plan.cap_t > -sim.DT / 2, 0.0, eased + sim.DT)      # s since this car chose to ease off
         prog, off = sim.step(act)
         for r, w, b in (sim.passed & live[:, None, None]).nonzero().tolist():    # car w got clear of car b in race r
-            events.append({"track": names[int(sim.track[2 * r])], "s": round(float(sim.s[2 * r + w]), 1), "t": round(step * sim.DT, 1), "by": w,
+            events.append({"track": names[int(sim.track[2 * r])], "s": round(float(sim.s[2 * r + w]), 1), "t": round(step * sim.DT, 1), "by": w, "seed": seed, "race": r,
                            "gap0": round(float(gap0[r]), 1), "eased": round(float(eased[2 * r + b]), 1), "v": round(float(sim.v[2 * r + w]), 1)})
         pay, off, pushed = sim.pay.view(E, 2), off.view(E, 2), sim.pushed.view(E, 2)
         lost = live & ((off[:, 0] & ~pushed[:, 0]) | pushed[:, 1] | (sim.crash & (pay[:, 0] >= pay[:, 1])))
@@ -207,8 +218,7 @@ if __name__ == "__main__":
     import json
     import os
     net, out = load_solo(), {}
-    for name, seats, edge in (("planner v planner, equal cars", (0, 1), 0.0), ("planner v planner, car 0 5% better", (0, 1), 0.05),
-                              ("solo v solo, car 0 5% better", (), 0.05)):
+    for name, seats, edge in (("planner v planner, car 0 5% better", (0, 1), 0.05), ("planner v planner, equal cars", (0, 1), 0.0)):
         out[name] = duel(net, seats, edge=edge)
         print(name, {k: v for k, v in out[name].items() if k != "events"}, flush=True)
         json.dump(out, open(os.path.join("runs", "planner_duels.json"), "w"))
