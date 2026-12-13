@@ -80,8 +80,8 @@ With equal cars the planner gets past 7-9% of the time from behind.
   timid and stopped overtaking. That is too early to say it would not work.
 - The first planner also gave way: in 46% of passes the car in front had just eased off. A leader may now
   ease off only for a car alongside or ahead.
-- The car that planned first was at a disadvantage, which inflated one earlier result to 45%. The order is
-  now drawn at random for each race.
+- A fixed turn order for planning skewed the races: with equal cars one was passed twice as often as the
+  other. The order is now drawn at random for each race. On the same starts the 33% above read 45% before.
 
 **Limits.** The slipstream and dirty air strengths are assumptions, not measurements. The planner knows what
 the other car is currently doing, which a real driver has to guess. Settings were tuned on these 13 circuits;
