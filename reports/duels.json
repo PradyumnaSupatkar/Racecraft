@@ -1,0 +1,67 @@
+{
+ "planner, equal cars 2027": {
+  "win": 0.51,
+  "win_from_behind": 0.07,
+  "win_from_ahead": 0.943,
+  "got_past": 0.074,
+  "was_passed": 0.053,
+  "fault": 0.006,
+  "rival_fault": 0.008,
+  "off": 0.006,
+  "shoved_rival": 0.0,
+  "crash": 0.0,
+  "finished": 0.99
+ },
+ "planner, equal cars 2028": {
+  "win": 0.515,
+  "win_from_behind": 0.093,
+  "win_from_ahead": 0.935,
+  "got_past": 0.093,
+  "was_passed": 0.065,
+  "fault": 0.01,
+  "rival_fault": 0.013,
+  "off": 0.0,
+  "shoved_rival": 0.0,
+  "crash": 0.002,
+  "finished": 0.985
+ },
+ "planner, car 0 5% better": {
+  "win": 0.654,
+  "win_from_behind": 0.337,
+  "win_from_ahead": 0.966,
+  "got_past": 0.333,
+  "was_passed": 0.042,
+  "fault": 0.002,
+  "rival_fault": 0.025,
+  "off": 0.013,
+  "shoved_rival": 0.0,
+  "crash": 0.0,
+  "finished": 0.985
+ },
+ "solo, car 0 5% better 2027": {
+  "win": 0.515,
+  "win_from_behind": 0.109,
+  "win_from_ahead": 0.916,
+  "got_past": 0.112,
+  "was_passed": 0.023,
+  "fault": 3.019,
+  "rival_fault": 0.879,
+  "off": 0.108,
+  "shoved_rival": 0.019,
+  "crash": 0.065,
+  "finished": 0.706
+ },
+ "solo, equal cars 2027": {
+  "win": 0.469,
+  "win_from_behind": 0.043,
+  "win_from_ahead": 0.889,
+  "got_past": 0.047,
+  "was_passed": 0.046,
+  "fault": 1.029,
+  "rival_fault": 1.217,
+  "off": 0.106,
+  "shoved_rival": 0.019,
+  "crash": 0.062,
+  "finished": 0.667
+ }
+}

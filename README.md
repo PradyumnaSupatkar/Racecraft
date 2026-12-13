@@ -1,9 +1,9 @@
 # Racecraft
 
-AI drivers that teach themselves to race, on maps of real circuits. Work in progress.
+An AI that taught itself to drive, and a planner that makes it race, on maps of real circuits. Work in progress.
 
-**The question:** if AI drivers learn racing only by racing each other, do they overtake at the same
-corners as real F1 drivers? And what happens to overtaking without slipstream or dirty air?
+**The question:** if AI drivers are told only the rules of racing, and never shown a real race, do they
+overtake at the same corners as real F1 drivers? And what happens to overtaking without slipstream or dirty air?
 
 **Simplifications:** flat circuits, a point-mass car with a grip limit, no tyre wear or fuel burn,
 and some circuit maps that predate layout changes.
@@ -55,6 +55,40 @@ of three circuits does not see that, so the next stage needs a stricter pick.
 Reports: `reports/test_solo_run1.txt`, `reports/test_solo_run2.txt`, `reports/test_solo3_s1.txt`,
 `reports/test_solo3_s2.txt`.
 
+## Stage 2: racing
+
+**How it works.** The driving is learned (stage 1); the racing is planned. Every 0.4 seconds each car tries
+14 options in the simulator, such as keeping left of the rival or braking early, plays each out for
+3 seconds and takes the best (`planner.py`). It is scored on progress, places, contact and staying on track.
+
+**Rules** (`race.py`). Cars get a slipstream and lose downforce in dirty air. In a collision only the car at
+fault pays: the one behind, unless it was half a car length alongside; side by side, the one that moved across.
+
+**Result.** Two cars, 60 seconds, 520 starts on 13 circuits; the measured car starts behind in half of them.
+
+| Measured car 5% better than its rival | Solo driver (cannot see rivals) | Planner against planner |
+|---|---|---|
+| Gets past when starting behind | 11% | **33%** |
+| At-fault touches per race | 3.0 | **0.002** |
+| Heavy crashes | 6.5% of races | **0%** |
+| Races that run the full 60 s | 71% | **99%** |
+
+With equal cars the planner gets past 7-9% of the time from behind.
+
+**What went wrong on the way.**
+- Learning to race by trial and error (`train_race.py`) was stopped after 100 of 1,500 rounds. It had become
+  timid and stopped overtaking. That is too early to say it would not work.
+- The first planner also gave way: in 46% of passes the car in front had just eased off. A leader may now
+  ease off only for a car alongside or ahead.
+- The car that planned first was at a disadvantage, which inflated one earlier result to 45%. The order is
+  now drawn at random for each race.
+
+**Limits.** The slipstream and dirty air strengths are assumptions, not measurements. The planner knows what
+the other car is currently doing, which a real driver has to guess. Settings were tuned on these 13 circuits;
+Silverstone, Sao Paulo and Suzuka have not been raced. The races in the viewer are picked highlights.
+
+Numbers: `reports/duels.json`.
+
 ## Run it
 
 ```
@@ -63,6 +97,9 @@ python test_sim.py               # simulator checks
 python train.py --iters 2500 --out checkpoints/solo3
 python test_solo.py --run solo3
 python export.py --ckpt checkpoints/solo3 --stages iter10 iter30 iter60 iter250 best
+python test_race.py              # contact, fault and slipstream checks
+python planner.py                # two-car races, with statistics
+python export_race.py            # races for the viewer
 python -m http.server 8793 --directory viewer
 ```
 
