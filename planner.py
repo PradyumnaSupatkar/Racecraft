@@ -1,0 +1,214 @@
+"""A racing driver that thinks ahead. It drives with the stage 1 driver, but several times a second it
+tries a set of options in the simulator and takes the best one.
+
+An option is a part of the road to stay in, and optionally easing off first. The solo driver is shown
+only that part of the road, so it drives a sensible line inside it and leaves the rest to the other
+car. Each option is played out for HORIZON seconds with the other cars carrying on as they are, and
+scored by: progress, ground gained on the rivals, places, contact, leaving the track, and the speed it
+ends with."""
+from __future__ import annotations
+
+import torch
+
+import tracks
+from race import LENGTH, Race
+from sim import Sim
+from train import Policy
+
+HORIZON = 3.0       # s
+EVERY = 4           # steps of 0.1 s between decisions; cars take turns
+STATE = ("p", "h", "v", "q", "s", "e", "dist", "last", "pace", "prg", "order", "apart", "wrong")
+WIDE = 50.0         # m: no limit on that side
+
+# (which part of the road, how long to keep to it in s, pedal limit, how long that lasts in s)
+OPTIONS = [("all", 9, 1, 0), ("all", 9, 0, 0.5), ("all", 9, -0.5, 0.6), ("all", 9, -0.3, 1.2),
+           ("left", 9, 1, 0), ("right", 9, 1, 0), ("ahead+", 9, 1, 0), ("ahead-", 9, 1, 0), ("ahead+", 1.5, 1, 0), ("ahead-", 1.5, 1, 0),
+           ("behind+", 9, 1, 0), ("behind-", 9, 1, 0), ("ahead+", 9, 0, 0.4), ("ahead-", 9, 0, 0.4)]
+
+
+def load_solo(path="checkpoints/solo3/best.pt", device="cuda"):
+    net = Policy().to(device)
+    net.load_state_dict(torch.load(path, map_location=device, weights_only=False)["model"])
+    return net.eval()
+
+
+def drive(net, sim, lo, hi, cap, value=False):
+    """The solo driver's action when it is told the road runs from lo to hi (m, left is positive) and
+    may not press the pedal beyond cap."""
+    o = Sim.obs(sim)
+    i = sim.at(sim.s)
+    # outside its part of the road: steer across to it at up to 4 m/s, on top of following the bend
+    want = torch.minimum(torch.maximum(sim.e, lo + 0.2), hi - 0.2) - sim.e
+    want = torch.minimum(torch.maximum(want, 0.6 - sim.wr[i] - sim.e), sim.wl[i] - 0.6 - sim.e) * ((sim.e < lo) | (sim.e > hi))
+    across = sim.v * torch.sin(sim.h - sim.psi[i])
+    move = ((1.2 * want).clamp(-4, 4) - across) / 0.4 / sim.car.grip(sim.v) * (want.abs() > 0.05)
+    # never claim that the car is already outside its part of the road
+    lo, hi = torch.minimum(lo, sim.e - 0.4), torch.maximum(hi, sim.e + 0.4)
+    L, R = torch.minimum(hi, sim.wl[i]), torch.minimum(-lo, sim.wr[i])
+    c = torch.where((lo > -WIDE / 2) | (hi < WIDE / 2), (L - R) / 2, torch.zeros_like(L))
+    n = (o.shape[1] - 7) // 4
+    a = sim.at(sim.s[:, None] + sim.look)
+    wl = torch.minimum(sim.wl[a], hi[:, None]) - c[:, None]
+    wr = torch.minimum(sim.wr[a], -lo[:, None]) + c[:, None]
+    o = torch.cat([o[:, :1], ((sim.e - c) / 6)[:, None], o[:, 2:7 + 2 * n], wl.clamp(min=1) / 6 - 1, wr.clamp(min=1) / 6 - 1], 1)
+    act = net.pi(o).clamp(-1, 1)
+    return torch.stack([(act[:, 0] + move).clamp(-1, 1), torch.minimum(act[:, 1], cap)], 1)
+
+
+class Planner:
+    """Chooses for the cars in `seats` of every race; the other cars are the solo driver unless told otherwise."""
+
+    def __init__(self, sim: Race, net, seats=(0,), rel=0.5, stick=0.05, margin=0.5, tail=1.5, horizon=HORIZON, close=0.2):
+        self.sim, self.net, self.seats, self.rel, self.stick, self.margin = sim, net, seats, rel, stick, margin
+        self.tail, self.horizon, self.close = tail, horizon, close
+        E, M, K = sim.E, sim.M, len(OPTIONS)
+        self.K, self.t = K, 0
+        self.copy = Race(sim.names, E * K, M, sim.dev, sim.car, sim.air, spread=0)
+        self.copy.track = sim.track.view(E, 1, M).expand(E, K, M).flatten()
+        z = torch.zeros(sim.n, device=sim.dev)
+        self.lo, self.hi, self.cap = z - WIDE, z + WIDE, z + 1          # what each car is doing now
+        self.road_t, self.cap_t = z + 99, z.clone()                     # s left of it
+        self.choice = torch.zeros(sim.n, dtype=torch.long, device=sim.dev)
+        self.used = torch.zeros(K, device=sim.dev)
+
+    def options(self, seat):
+        """Limits for every race and option: lo, hi, time, cap, time."""
+        s, E, M = self.sim, self.sim.E, self.sim.M
+        e, g = s.e.view(E, M), s.gaps()[:, seat]                        # metres to each car
+        i = s.at(s.s).view(E, M)[:, seat]
+        wl, wr = s.wl[i], s.wr[i]
+        g = torch.where(torch.arange(M, device=s.dev) == seat, torch.full_like(g, 1e6), g)
+        out = []
+        for part, t, cap, ct in OPTIONS:
+            lo, hi = torch.full_like(wl, -WIDE), torch.full_like(wl, WIDE)
+            if part == "left":
+                lo = (wl - wr) / 2
+            elif part == "right":
+                hi = (wl - wr) / 2
+            elif part != "all":
+                d = torch.where((g > -LENGTH) if part.startswith("ahead") else (g < LENGTH), g.abs(), 1e6)
+                d, j = d.min(1)
+                r, near = e.gather(1, j[:, None])[:, 0], d < 80
+                if part.endswith("+"):                                  # to the left of that car
+                    lo = torch.where(near, torch.minimum(r + 2.0 + self.margin, wl - 1.0), lo)
+                else:
+                    hi = torch.where(near, torch.maximum(r - 2.0 - self.margin, -wr + 1.0), hi)
+            out.append(torch.stack([lo, hi, torch.full_like(lo, t), torch.full_like(lo, cap), torch.full_like(lo, ct)], 1))
+        return torch.stack(out, 1)                                      # E, K, 5
+
+    @torch.no_grad()
+    def decide(self, seat):
+        s, c, E, M, K = self.sim, self.copy, self.sim.E, self.sim.M, self.K
+        for k in STATE:
+            x = getattr(s, k)
+            lead = E if k in ("order", "apart") else s.n
+            if lead == E:
+                setattr(c, k, x[:, None].expand(E, K, M, M).flatten(0, 1).clone())
+            else:
+                setattr(c, k, x.view(E, 1, M, -1).expand(E, K, M, x[0].numel()).reshape(E * K * M, *x.shape[1:]).clone())
+        opt = self.options(seat)
+        now = torch.stack([self.lo, self.hi, self.road_t, self.cap, self.cap_t], 1).view(E, 1, M, 5).expand(E, K, M, 5).clone()
+        now[:, :, seat] = opt
+        lo, hi, rt, cap, ct = now.reshape(-1, 5).unbind(1)
+        me = torch.arange(E * K, device=s.dev) * M + seat
+        score, live, disc = torch.zeros(E * K, device=s.dev), torch.ones(E * K, device=s.dev), 1.0
+        for t in range(int(self.horizon / s.DT)):
+            on, ease = rt > t * s.DT, ct > t * s.DT
+            act = drive(self.net, c, torch.where(on, lo, -WIDE), torch.where(on, hi, WIDE), torch.where(ease, cap, 1.0))
+            prog, off = c.step(act)
+            pv = prog.view(-1, M)
+            # gain on the cars within 60 m
+            P = c.prg.view(-1, M)
+            near = ((P - P[:, seat, None]).abs() < 60).float()
+            others = near.sum(1) - 1
+            gain = (near * (pv[:, seat, None] - pv)).sum(1) / others.clamp(min=1)
+            g, e = c.gaps()[:, seat], c.e.view(-1, M)
+            tight = (g.abs() < LENGTH + 0.6) & ((e - e[:, seat, None]).abs() < 2.0 + self.margin * 0.6)
+            tight[:, seat] = False
+            r = (pv[:, seat] + self.rel * gain) / 10 - 3.0 * c.pay[me] - 1.0 * (c.hit[me] > 0).float() - self.close * tight.any(1).float()
+            passed = c.passed[:, seat].float().sum(1) - c.passed[:, :, seat].float().sum(1)
+            shove = (c.pushed.view(-1, M).any(1) & ~c.pushed[me]).float()
+            over = off[me] | c.crash
+            r = r + passed - 10 * (off[me] & ~c.pushed[me]).float() - 10 * shove
+            score += disc * live * r
+            live = live * (~over).float()
+            disc *= 0.99
+        # the speed it carries on with is worth that many more seconds of progress
+        score += disc * live * c.v[me] * self.tail / 10
+        score = score.view(E, K)
+        alone = (s.gaps()[:, seat].abs() + 1e6 * (torch.arange(M, device=s.dev) == seat)).amin(1) > 80
+        score[alone, 0] += 1e3        # nobody near: just drive
+        old = self.choice.view(E, M)[:, seat]
+        score[torch.arange(E, device=s.dev), old] += self.stick
+        best = score.argmax(1)
+        self.used += torch.bincount(best, minlength=K)
+        o = opt[torch.arange(E, device=s.dev), best]
+        idx = torch.arange(E, device=s.dev) * M + seat
+        for name, col in (("lo", 0), ("hi", 1), ("road_t", 2), ("cap", 3), ("cap_t", 4)):
+            x = getattr(self, name).clone()
+            x[idx] = o[:, col]
+            setattr(self, name, x)
+        self.choice[idx] = best
+        return score
+
+    @torch.no_grad()
+    def act(self):
+        """Actions for all cars now. Call once per simulator step."""
+        for n, seat in enumerate(self.seats):
+            if (self.t + n * EVERY // max(1, len(self.seats))) % EVERY == 0 or self.t == 0:
+                self.decide(seat)
+        a = drive(self.net, self.sim, torch.where(self.road_t > 0, self.lo, -WIDE), torch.where(self.road_t > 0, self.hi, WIDE),
+                  torch.where(self.cap_t > 0, self.cap, 1.0))
+        self.road_t, self.cap_t, self.t = self.road_t - self.sim.DT, self.cap_t - self.sim.DT, self.t + 1
+        return a
+
+
+@torch.no_grad()
+def duel(net, seats=(0,), names=None, races=260, seconds=60, edge=0.0, air=None, seed=77, **kw):
+    """Two-car races on the training and practice circuits; car 0 is measured, half the time from behind.
+    A race stops when a car leaves the track or crashes heavily."""
+    names = names or tracks.TRAIN
+    sim = Race(names, races, 2, "cuda", seed=seed, spread=0.0, alone=0.0, **({"air": air} if air else {}))
+    E = races
+    sim.pace[::2] = 1 + edge
+    plan = Planner(sim, net, seats, **kw)
+    behind = sim.prg.view(E, 2)[:, 0] < sim.prg.view(E, 2)[:, 1]
+    gap0 = (sim.prg.view(E, 2)[:, 0] - sim.prg.view(E, 2)[:, 1]).abs()
+    live = torch.ones(E, dtype=torch.bool, device=sim.dev)
+    z = lambda: torch.zeros(E, device=sim.dev)  # noqa: E731
+    c = {k: z() for k in ("won", "passes", "passed", "fault", "hurt", "off", "shoved", "crash", "km", "bump")}
+    eased, events = torch.full((sim.n,), 99.0, device=sim.dev), []
+    for step in range(int(seconds / sim.DT)):
+        act = plan.act()
+        eased = torch.where(plan.cap_t > -sim.DT / 2, 0.0, eased + sim.DT)      # s since this car chose to ease off
+        prog, off = sim.step(act)
+        for r, w, b in (sim.passed & live[:, None, None]).nonzero().tolist():    # car w got clear of car b in race r
+            events.append({"track": names[int(sim.track[2 * r])], "s": round(float(sim.s[2 * r + w]), 1), "t": round(step * sim.DT, 1), "by": w,
+                           "gap0": round(float(gap0[r]), 1), "eased": round(float(eased[2 * r + b]), 1), "v": round(float(sim.v[2 * r + w]), 1)})
+        pay, off, pushed = sim.pay.view(E, 2), off.view(E, 2), sim.pushed.view(E, 2)
+        lost = live & ((off[:, 0] & ~pushed[:, 0]) | pushed[:, 1] | (sim.crash & (pay[:, 0] >= pay[:, 1])))
+        for k, x in (("passes", sim.passed[:, 0, 1]), ("passed", sim.passed[:, 1, 0]), ("fault", pay[:, 0] >= 1), ("hurt", pay[:, 1] >= 1),
+                     ("off", off[:, 0] & ~pushed[:, 0]), ("shoved", pushed[:, 1]), ("crash", sim.crash)):
+            c[k] += x.float() * live
+        c["km"] += prog.view(E, 2)[:, 0] / 1000 * live
+        c["bump"] = torch.maximum(c["bump"], sim.hit.view(E, 2)[:, 0] * live)
+        P = sim.prg.view(E, 2)
+        c["won"] = torch.where(live, (P[:, 0] > P[:, 1]).float(), c["won"])
+        c["won"] = torch.where(lost, 0.0, c["won"])
+        live = live & ~off.any(1) & ~sim.crash
+    m = lambda x, w=None: round(float((x if w is None else x[w]).mean()), 3)  # noqa: E731
+    return {"win": m(c["won"]), "win_from_behind": m(c["won"], behind), "win_from_ahead": m(c["won"], ~behind),
+            "got_past": m((c["passes"] > 0).float(), behind), "was_passed": m((c["passed"] > 0).float(), ~behind),
+            "fault": m(c["fault"]), "rival_fault": m(c["hurt"]), "off": m(c["off"]), "shoved_rival": m(c["shoved"]), "crash": m(c["crash"]),
+            "finished": m(live.float()), "used": (plan.used / plan.used.sum().clamp(min=1)).cpu().numpy().round(2).tolist(), "events": events}
+
+
+if __name__ == "__main__":
+    import json
+    import os
+    net, out = load_solo(), {}
+    for name, seats, edge in (("planner v planner, equal cars", (0, 1), 0.0), ("planner v planner, car 0 5% better", (0, 1), 0.05),
+                              ("solo v solo, car 0 5% better", (), 0.05)):
+        out[name] = duel(net, seats, edge=edge)
+        print(name, {k: v for k, v in out[name].items() if k != "events"}, flush=True)
+        json.dump(out, open(os.path.join("runs", "planner_duels.json"), "w"))
