@@ -159,6 +159,10 @@ def test_grid_start():
     assert bool(((r.e < r.wl[i] - 1) & (r.e > 1 - r.wr[i])).all()) and float(r.v.max()) == 0
     P = r.prg.view(130, 6).sort(1, descending=True).values
     assert torch.allclose(P[:, :-1] - P[:, 1:], torch.tensor(8.0)) and float(P.max()) < -LENGTH / 2
+    L = (r.len * r.ds)[r.track]
+    assert torch.equal(r.drs_from, L)                                       # DRS from lap 2, or at once in a one-lap race
+    r.grid(drs_lap=1)
+    assert float(r.drs_from.abs().max()) == 0
     full = torch.tensor([[0.0, 1.0]]).expand(r.n, 2)
     r.step(full)
     assert float(r.v.max()) == 0                                            # nobody reacts within 0.1 s

@@ -8,7 +8,8 @@ straights (real_air.py, fit_air.py) and were fixed before any real overtake was 
 an assumption.
 
 DRS, as in F1 from 2011 to 2025. A car that crosses a detection point within a second of the car ahead may
-open its rear wing in the zone that follows, until it brakes. Not on the first lap of a race from the grid.
+open its rear wing in the zone that follows, until it brakes. Not on the first lap of a race from the grid, unless the
+race is only one lap long (the owner's choice: otherwise it would never be used).
 
 Contact. Cars are 5.4 x 2.0 m boxes. A touch is a mostly inelastic bump that changes speed and
 direction; there is no damage, but a hit at more than CRASH m/s ends the race for both.
@@ -114,9 +115,9 @@ class Race(Sim):
         self.order = torch.where(m[:, None, None], (P[:, None] > P[:, :, None]).float(), self.order)
         self.apart = torch.where(m[:, None, None], torch.full_like(self.apart, 9.0), self.apart)
 
-    def grid(self, m=None):
+    def grid(self, m=None, drs_lap=2):
         """Standing start: two staggered columns, 8 m between places, in random order, first place 8 m before the
-        line. Every driver reacts to the lights in 0.15 to 0.35 s."""
+        line. Every driver reacts to the lights in 0.15 to 0.35 s. DRS works from lap drs_lap on."""
         E, M = self.E, self.M
         m = torch.ones(E, dtype=torch.bool, device=self.dev) if m is None else m
         r = lambda *s: torch.rand(*s, device=self.dev, generator=self.rng)  # noqa: E731
@@ -129,7 +130,7 @@ class Race(Sim):
         self.reset(mm, s=torch.remainder(back, L), v=torch.zeros_like(back), e=e)
         self.prg = torch.where(mm, back, self.prg)
         self.hold = torch.where(mm, 0.15 + 0.2 * r(self.n), self.hold)
-        self.drs_from = torch.where(mm, L, self.drs_from)
+        self.drs_from = torch.where(mm, L * (drs_lap - 1), self.drs_from)
         self.place = place
         P = self.prg.view(E, M)
         self.order = torch.where(m[:, None, None], (P[:, None] > P[:, :, None]).float(), self.order)
