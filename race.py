@@ -56,6 +56,8 @@ class Race(Sim):
         self.wrong = z(self.n)                          # s left in which leaving the track is another car's fault
         self.by = torch.arange(self.n, device=self.dev)
         self.pay, self.hit = z(self.n), z(self.n)
+        self.out = torch.zeros(self.n, dtype=torch.bool, device=self.dev)
+        self.upper = torch.triu(torch.ones(cars, cars, dtype=torch.bool, device=self.dev), 1)
         # how much speed must come off in the next 200 m, to start more runs before heavy braking
         st = []
         for j in range(len(names)):
@@ -90,6 +92,7 @@ class Race(Sim):
         self.pace = torch.where(mm[:, None], 1 + self.spread * (2 * r(self.n, 2) - 1), self.pace)
         self.prg = torch.where(mm, place.flatten(), self.prg)
         self.wrong = torch.where(mm, torch.zeros_like(self.wrong), self.wrong)
+        self.out = self.out & ~mm
         P = self.prg.view(E, M)
         self.order = torch.where(m[:, None, None], (P[:, None] > P[:, :, None]).float(), self.order)
         self.apart = torch.where(m[:, None, None], torch.full_like(self.apart, 9.0), self.apart)
@@ -97,7 +100,9 @@ class Race(Sim):
     def gaps(self):
         """Metres along the track from the row car to the column car, the short way round."""
         S, L = self.s.view(self.E, self.M), (self.len * self.ds)[self.track].view(self.E, self.M)[:, :1, None]
-        return torch.remainder(S[:, None] - S[:, :, None] + L / 2, L) - L / 2
+        g = torch.remainder(S[:, None] - S[:, :, None] + L / 2, L) - L / 2
+        o = self.out.view(self.E, self.M)
+        return torch.where(o[:, None] | o[:, :, None], 1e6, g)      # a car that is out is nowhere near
 
     def wake(self):
         g, e = self.gaps(), self.e.view(self.E, self.M)
@@ -131,54 +136,57 @@ class Race(Sim):
     def touch(self, t):
         if not self.ready:
             return
-        E, M = self.E, self.M
-        psi = self.psi[self.at(self.s + self.v * t)].view(E, M)
-        for a in range(M):
-            for b in range(a + 1, M):
-                P, H, V = self.p.view(E, M, 2), self.h.view(E, M), self.v.view(E, M)
-                fa, fb = (torch.stack([torch.cos(H[:, x]), torch.sin(H[:, x])], 1) for x in (a, b))
-                na, nb = (torch.stack([-f[:, 1], f[:, 0]], 1) for f in (fa, fb))
-                d, ax = P[:, b] - P[:, a], torch.stack([fa, na, fb, nb], 1)
-                dot = lambda x: (ax * x[:, None]).sum(2)  # noqa: B023, E731
-                room = 0.5 * (LENGTH * (dot(fa).abs() + dot(fb).abs()) + WIDTH * (dot(na).abs() + dot(nb).abs())) - dot(d).abs()
-                deep, k = room.min(1)
-                hit = deep > 0                          # boxes overlap when they do so along all four axes
-                if not bool(hit.any()):
-                    continue
-                n = ax[torch.arange(E, device=self.dev), k]
-                n = n * torch.where((n * d).sum(1) < 0, -1.0, 1.0)[:, None]      # points from a to b
-                va, vb = fa * V[:, a, None], fb * V[:, b, None]
-                close = ((va - vb) * n).sum(1).clamp(min=0) * hit
-                # who is at fault, from the moment before the bump
-                f = fa + fb
-                f = f / f.norm(dim=1, keepdim=True).clamp(min=1e-6)
-                along = (d * f).sum(1)
-                left = torch.sign(d[:, 1] * f[:, 0] - d[:, 0] * f[:, 1])         # +1: b is to the left of a
-                ca = V[:, a] * torch.sin(H[:, a] - psi[:, a]) * left             # a's speed across the track towards b
-                cb = -V[:, b] * torch.sin(H[:, b] - psi[:, b]) * left
-                beside = torch.where((ca - cb).abs() < 0.5, 0.5, (ca > cb).float())
-                share = torch.where(along > LENGTH / 2, 1.0, torch.where(along < -LENGTH / 2, 0.0, beside))      # a's share
-                new = hit & (self.apart[:, a, b] > 0.5)
-                cost = (new.float() + 0.5 * close) * hit
-                pay, worst, wrong, by = (x.view(E, M).clone() for x in (self.pay, self.hit, self.wrong, self.by))
-                pay[:, a] += share * cost
-                pay[:, b] += (1 - share) * cost
-                for x, y, sh in ((a, b, share), (b, a, 1 - share)):
-                    worst[:, x] = torch.maximum(worst[:, x], close)
-                    inno = hit & (sh < 0.25)
-                    wrong[:, x] = torch.where(inno, PUSHED, wrong[:, x])
-                    by[:, x] = torch.where(inno, torch.arange(E, device=self.dev) * M + y, by[:, x])
-                self.pay, self.hit, self.wrong, self.by = (x.flatten() for x in (pay, worst, wrong, by))
-                self.apart[:, a, b] = torch.where(hit, 0.0, self.apart[:, a, b])
-                # equal masses: share the bump equally and move the boxes apart
-                j = (0.5 * (1 + BOUNCE) * close)[:, None] * n
-                P, H, V = P.clone(), H.clone(), V.clone()
-                for x, u, sg in ((a, va - j, -1), (b, vb + j, 1)):
-                    moved = hit & (close > 0)
-                    V[:, x] = torch.where(moved, u.norm(dim=1).clamp(min=3.0), V[:, x])
-                    H[:, x] = torch.where(moved, torch.atan2(u[:, 1], u[:, 0]), H[:, x])
-                    P[:, x] = P[:, x] + sg * 0.5 * (deep.clamp(min=0) * hit)[:, None] * n
-                self.p, self.h, self.v = P.view(-1, 2), H.flatten(), V.flatten()
+        P = self.p.view(self.E, self.M, 2)
+        d2 = ((P[:, None] - P[:, :, None]) ** 2).sum(3)
+        r, i, j = ((d2 < 34.0) & self.upper).nonzero(as_tuple=True)      # pairs near enough to touch
+        if not len(r):
+            return
+        a, b = r * self.M + i, r * self.M + j
+        fa, fb = (torch.stack([torch.cos(self.h[x]), torch.sin(self.h[x])], 1) for x in (a, b))
+        na, nb = (torch.stack([-f[:, 1], f[:, 0]], 1) for f in (fa, fb))
+        d, ax = self.p[b] - self.p[a], torch.stack([fa, na, fb, nb], 1)
+        dot = lambda x: (ax * x[:, None]).sum(2)  # noqa: E731
+        room = 0.5 * (LENGTH * (dot(fa).abs() + dot(fb).abs()) + WIDTH * (dot(na).abs() + dot(nb).abs())) - dot(d).abs()
+        deep, k = room.min(1)
+        hit = deep > 0                                  # boxes overlap when they do so along all four axes
+        n = ax[torch.arange(len(a), device=self.dev), k]
+        n = n * torch.where((n * d).sum(1) < 0, -1.0, 1.0)[:, None]              # points from a to b
+        Va, Vb = self.v[a], self.v[b]
+        va, vb = fa * Va[:, None], fb * Vb[:, None]
+        close = ((va - vb) * n).sum(1).clamp(min=0) * hit
+        # who is at fault, from the moment before the bump
+        f = fa + fb
+        f = f / f.norm(dim=1, keepdim=True).clamp(min=1e-6)
+        along = (d * f).sum(1)
+        left = torch.sign(d[:, 1] * f[:, 0] - d[:, 0] * f[:, 1])                 # +1: b is to the left of a
+        psi = self.psi[self.at(self.s + self.v * t)]
+        ca = Va * torch.sin(self.h[a] - psi[a]) * left                           # a's speed across the track towards b
+        cb = -Vb * torch.sin(self.h[b] - psi[b]) * left
+        beside = torch.where((ca - cb).abs() < 0.5, 0.5, (ca > cb).float())
+        share = torch.where(along > LENGTH / 2, 1.0, torch.where(along < -LENGTH / 2, 0.0, beside))              # a's share
+        cost = ((hit & (self.apart[r, i, j] > 0.5)).float() + 0.5 * close) * hit
+        self.pay = self.pay.index_add(0, a, share * cost).index_add(0, b, (1 - share) * cost)
+        self.hit = self.hit.scatter_reduce(0, torch.cat([a, b]), torch.cat([close, close]), "amax")
+        wrong, by = self.wrong.clone(), self.by.clone()
+        for x, y, sh in ((a, b, share), (b, a, 1 - share)):
+            inno = hit & (sh < 0.25)
+            wrong[x[inno]], by[x[inno]] = PUSHED, y[inno]
+        self.wrong, self.by = wrong, by
+        self.apart[r[hit], i[hit], j[hit]] = 0.0
+        # equal masses: share the bump equally and move the boxes apart
+        J, gap = (0.5 * (1 + BOUNCE) * close)[:, None] * n, 0.5 * (deep.clamp(min=0) * hit)[:, None] * n
+        push = torch.zeros_like(self.p).index_add(0, a, -J).index_add(0, b, J)
+        u = self.v[:, None] * torch.stack([torch.cos(self.h), torch.sin(self.h)], 1) + push
+        moved = push.abs().sum(1) > 0
+        self.v = torch.where(moved, u.norm(dim=1).clamp(min=3.0), self.v)
+        self.h = torch.where(moved, torch.atan2(u[:, 1], u[:, 0]), self.h)
+        self.p = self.p.index_add(0, a, -gap).index_add(0, b, gap)
+
+    def retire(self, m):
+        """Take the cars in mask m out of their races: off the map, where nobody sees or meets them."""
+        self.out = self.out | m
+        far = 1e5 + 100.0 * torch.arange(self.n, device=self.dev)
+        self.p = torch.where(m[:, None], torch.stack([far, far], 1), self.p)
 
     def step(self, act):
         """Returns progress (m) and who left the track. Also sets, per car: pay (fault x size of the
@@ -190,6 +198,7 @@ class Race(Sim):
         self.wrong = (self.wrong - self.DT).clamp(min=0)
         self.wake()
         prog, off = super().step(act)
+        prog, off = prog * ~self.out, off & ~self.out
         self.prg = self.prg + prog
         self.pushed = off & (self.wrong > 0)
         self.crash = (self.hit.view(E, M) > CRASH).any(1)
