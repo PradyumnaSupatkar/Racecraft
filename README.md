@@ -179,7 +179,7 @@ python train.py --start checkpoints/solo4/last.pt --race --edge 0.4 --off 15 --l
 python test_race.py              # contact, fault, slipstream, DRS, grid and hill checks
 python planner.py                # two-car races, with statistics
 python defend.py                 # does the car in front defend?
-python export_race.py            # duels for the viewer; add 6 for six cars from the grid (over an hour, carries on after a crash)
+python export_race.py            # duels for the viewer; add 6 for six cars from the grid (one lap, under half an hour; carries on after a crash)
 python -m http.server 8793 --directory viewer
 ```
 

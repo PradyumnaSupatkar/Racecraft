@@ -19,7 +19,7 @@ from planner import Planner, field, load_solo
 from race import Race
 
 PER, SECONDS, EDGE = 24, 75, 0.05
-LAPS, LIGHTS = 3, 6.0      # laps from the grid; s of waiting for the lights in the recording
+LAPS, LIGHTS = 1, 6.0      # laps from the grid; s of waiting for the lights in the recording
 
 
 @torch.no_grad()
