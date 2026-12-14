@@ -12,12 +12,12 @@ import torch
 
 import tracks
 from race import CRASH, LENGTH, Race
-from sim import Sim
-from train import Policy
+from sim import LOOK, Sim
+from train import load_policy
 
 HORIZON = 3.0       # s
 EVERY = 4           # steps of 0.1 s between decisions; cars take turns
-STATE = ("p", "h", "v", "q", "s", "e", "dist", "last", "pace", "prg", "order", "apart", "wrong", "out")
+STATE = ("p", "h", "v", "q", "s", "e", "dist", "last", "pace", "prg", "order", "apart", "wrong", "out", "hold", "right", "drs_from")
 WIDE = 50.0         # m: no limit on that side
 
 # (which part of the road, how long to keep to it in s, pedal limit, how long that lasts in s)
@@ -27,9 +27,7 @@ OPTIONS = [("all", 9, 1, 0), ("all", 9, 0, 0.5), ("all", 9, -0.5, 0.6), ("all", 
 
 
 def load_solo(path="checkpoints/solo3/best.pt", device="cuda"):
-    net = Policy().to(device)
-    net.load_state_dict(torch.load(path, map_location=device, weights_only=False)["model"])
-    return net.eval()
+    return load_policy(path, device)
 
 
 def drive(net, sim, lo, hi, cap, value=False):
@@ -46,11 +44,11 @@ def drive(net, sim, lo, hi, cap, value=False):
     lo, hi = torch.minimum(lo, sim.e - 0.4), torch.maximum(hi, sim.e + 0.4)
     L, R = torch.minimum(hi, sim.wl[i]), torch.minimum(-lo, sim.wr[i])
     c = torch.where((lo > -WIDE / 2) | (hi < WIDE / 2), (L - R) / 2, torch.zeros_like(L))
-    n = (o.shape[1] - 7) // 4
+    n = len(LOOK)
     a = sim.at(sim.s[:, None] + sim.look)
     wl = torch.minimum(sim.wl[a], hi[:, None]) - c[:, None]
     wr = torch.minimum(sim.wr[a], -lo[:, None]) + c[:, None]
-    o = torch.cat([o[:, :1], ((sim.e - c) / 6)[:, None], o[:, 2:7 + 2 * n], wl.clamp(min=1) / 6 - 1, wr.clamp(min=1) / 6 - 1], 1)
+    o = torch.cat([o[:, :1], ((sim.e - c) / 6)[:, None], o[:, 2:7 + 2 * n], wl.clamp(min=1) / 6 - 1, wr.clamp(min=1) / 6 - 1, o[:, 7 + 4 * n:]], 1)
     act = net.pi(o).clamp(-1, 1)
     return torch.stack([(act[:, 0] + move).clamp(-1, 1), torch.minimum(act[:, 1], cap)], 1)
 
@@ -116,7 +114,9 @@ class Planner:
         free = ~((g > -LENGTH / 2) & (g < 60)).any(1)
         # a firm driver does not look out for cars that are now behind it: contact with them is their fault. If it
         # minded being hit from behind, it would get out of the way of every car that comes close
-        minds = ((g > -LENGTH / 2) | (not self.firm)).repeat_interleave(K, 0)
+        # Easing off is the exception: braking in front of a car that is close behind is brake testing
+        slows = torch.tensor([o[2] < 1 for o in OPTIONS], device=s.dev).repeat(E)
+        minds = ((g > -LENGTH / 2) | (not self.firm)).repeat_interleave(K, 0) | slows[:, None]
         opt = self.options(race, seat)
         now = torch.stack([self.lo, self.hi, self.road_t, self.cap, self.cap_t], 1).view(s.E, 1, M, 5)[race].expand(E, K, M, 5).clone()
         now[row, :, seat] = opt
@@ -137,7 +137,7 @@ class Planner:
             tight = (g.abs() < LENGTH + 0.6) & ((e - e[rk, sk][:, None]).abs() < 2.0 + self.margin * 0.6)
             tight[rk, sk] = False
             bump = (c.hit[me] > 0) & ((tight & minds).any(1) | (not self.firm))
-            r = (pv[rk, sk] + self.rel * gain) / 10 - 3.0 * c.pay[me] - bump.float() - self.close * (tight & minds).any(1).float()
+            r = (pv[rk, sk] + self.rel * gain) / 10 - 3.0 * c.pay[me] - bump.float() * (1 + 2 * slows.float()) - self.close * (tight & minds).any(1).float()
             passed = c.passed[rk, sk].float().sum(1) - c.passed[rk, :, sk].float().sum(1)
             shove = (c.pushed & (c.by == me.repeat_interleave(M))).view(-1, M).any(1).float()
             # being hit is bad, but only a crash it would be blamed for ends the plan: otherwise the car in
@@ -226,34 +226,65 @@ def duel(net, seats=(0,), names=None, races=520, seconds=60, edge=0.0, air=None,
 
 
 @torch.no_grad()
-def field(net, cars=6, names=None, races=65, seconds=75, spread=0.03, seed=77, planned=True, record=False, air=None, **kw):
-    """Races with more cars, each up to `spread` better or worse than standard, starting in random order.
-    A car that leaves the track or is in a heavy crash is out; the others carry on."""
+def field(net, cars=6, names=None, races=65, seconds=75, laps=0, spread=0.03, seed=77, planned=True, record=False, air=None, say=0, **kw):
+    """Races with more cars, each up to `spread` better or worse than standard, in random order.
+    laps > 0: from a standing start on the grid, over that many laps. Otherwise `seconds` long from a random
+    place on the circuit. A car that leaves the track or is in a heavy crash is out; the others carry on.
+    Cars that have finished drive on, but nothing that happens to them counts any more.
+
+    Each pass is logged with where the two cars were last level (s) and where the pass was complete (clear),
+    the lap, and whether the passing car had DRS open when they were level."""
     names = names or tracks.TRAIN
     sim = Race(names, races, cars, "cuda", seed=seed, spread=spread, alone=0.0, **({"air": air} if air else {}))
     E, M = races, cars
+    L = (sim.len * sim.ds)[sim.track]
+    if laps:
+        sim.grid()
+        seconds = laps * 130
     plan = Planner(sim, net, tuple(range(M)) if planned else (), **kw)
     z = lambda: torch.zeros(E, device=sim.dev)  # noqa: E731
-    c, rows, events = {k: z() for k in ("passes", "touches", "off", "pushed_off", "crashed", "three_wide")}, [], []
-    base = (sim.s - sim.prg).view(E, M)[:, :1].expand(E, M).flatten()
+    c, rows, events = {k: z() for k in ("passes", "lap1_passes", "drs_passes", "touches", "off", "pushed_off", "crashed", "three_wide")}, [], []
+    base = (sim.s - sim.prg).view(E, M)[:, :1].expand(E, M).flatten() if not laps else torch.zeros(E * M, device=sim.dev)
+    finish = torch.full((sim.n,), float("nan"), device=sim.dev)
+    lead = lambda: sim.prg.view(E, M)[:, :, None] - sim.prg.view(E, M)[:, None]      # row car ahead of column car by  # noqa: E731
+    was_lead, level, wing = lead(), torch.zeros(E, M, M, device=sim.dev), torch.zeros(E, M, M, dtype=torch.bool, device=sim.dev)
+    grid = sim.prg.clone()
     for step in range(int(seconds / sim.DT)):
         act = plan.act()
         if record:
-            rows.append(torch.stack([sim.p[:, 0], sim.p[:, 1], sim.h, sim.v, act[:, 1], sim.q, sim.prg + base, sim.out.float()], 1).cpu())
-        was = ~sim.out
+            opened = sim.flap / max(sim.air.drs, 1e-6) if step else torch.zeros(sim.n, device=sim.dev)
+            rows.append(torch.stack([sim.p[:, 0], sim.p[:, 1], sim.h, sim.v, act[:, 1] * (sim.hold <= sim.DT), sim.q, sim.prg + base, sim.out.float(), opened], 1).cpu())
+        was, before = ~sim.out & finish.isnan(), sim.prg
         _, off = sim.step(act)
         both = was.view(E, M)[:, None] & was.view(E, M)[:, :, None]
-        crash = (sim.hit > CRASH) & was
-        for k, x in (("touches", (sim.pay >= 1) & was), ("off", off & ~sim.pushed), ("pushed_off", off & sim.pushed), ("crashed", crash & ~off)):
+        crash = (sim.hit > CRASH) & ~sim.out
+        for k, x in (("touches", (sim.pay >= 1) & was), ("off", off & ~sim.pushed & was), ("pushed_off", off & sim.pushed & was), ("crashed", crash & ~off & was)):
             c[k] += x.view(E, M).sum(1)
+        now = lead()
+        drew = (now > 0) & (was_lead <= 0)                              # the row car has just drawn level with the column car
+        level = torch.where(drew, sim.s.view(E, M)[:, :, None], level)
+        wing = torch.where(drew, sim.open.view(E, M)[:, :, None], wing)
+        was_lead = now
         p = sim.passed & both
+        lap = torch.floor(sim.prg / L).clamp(min=0).view(E, M) + 1
         c["passes"] += p.sum((1, 2))
+        c["lap1_passes"] += (p & (lap[:, :, None] == 1)).sum((1, 2)) * (laps > 0)
+        c["drs_passes"] += (p & wing).sum((1, 2))
         for r, w, b in p.nonzero().tolist():
-            events.append({"track": names[int(sim.track[M * r])], "race": r, "t": round(step * sim.DT, 1), "by": w, "of": b, "s": round(float(sim.s[M * r + w]), 1)})
+            events.append({"track": names[int(sim.track[M * r])], "race": r, "t": round(step * sim.DT, 1), "by": w, "of": b, "lap": int(lap[r, w]),
+                           "s": round(float(level[r, w, b]), 1), "clear": round(float(sim.s[M * r + w]), 1), "drs": bool(wing[r, w, b])})
         c["three_wide"] += ((sim.gaps().abs() < LENGTH).sum(2) >= 3).any(1).float() * sim.DT
         sim.retire(off | crash)
+        if laps:
+            done = was & ~sim.out & (sim.prg >= laps * L)
+            finish = torch.where(done, (step + (laps * L - before) / (sim.prg - before).clamp(min=1e-3)) * sim.DT, finish)
+            if bool((sim.out | ~finish.isnan()).all()):
+                break
+        if say and step % say == 0:
+            print(f"{step * sim.DT:.0f} s", {k: round(float(v.mean()), 2) for k, v in c.items()}, flush=True)
     out = {k: round(float(v.mean()), 3) for k, v in c.items()}
-    out["cars_finishing"] = round(float((~sim.out).float().mean()), 3)
+    out["cars_finishing"] = round(float((~finish.isnan() if laps else ~sim.out).float().mean()), 3)
+    sim.finish, sim.grid_place = finish, grid
     return (out, events, sim, torch.stack(rows).numpy()) if record else (out, events)
 
 

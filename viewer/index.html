@@ -20,8 +20,7 @@
 <section id="head">
   <h1>Racecraft</h1>
   <div class="seg" id="mode"><button data-v="replay" class="on">Replay</button><button data-v="race">Race</button><button data-v="live">Live</button></div>
-  <div class="seg" id="field" hidden><button data-v="2">2 cars</button><button data-v="6">6 cars</button></div>
-  <div class="seg" id="style" hidden><button data-v="soft">Soft leader</button><button data-v="firm">Firm leader</button></div>
+  <div class="seg" id="field" hidden><button data-v="2">Duel</button><button data-v="6">6-car race</button></div>
   <select id="track" aria-label="Circuit"></select>
   <p id="note"></p>
   <div id="progress" hidden><i><u></u></i><span></span></div>
@@ -30,8 +29,11 @@
 <section id="tower" aria-label="Drivers"></section>
 </div>
 
+<div id="lights" hidden aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></div>
+
 <section id="dash">
   <canvas id="map" width="360" height="300"></canvas>
+  <canvas id="hill" width="400" height="90"></canvas><span id="hilltext"></span>
   <div class="speed"><b id="spd">0</b><span>km/h</span></div>
   <div class="bars">
     <div><label>Throttle</label><i><u id="thr"></u></i></div>
@@ -47,7 +49,7 @@
   <div class="seg" id="rate"><button data-v="0.25">¼×</button><button data-v="1" class="on">1×</button><button data-v="3">3×</button></div>
   <div class="seg" id="cam"><button data-v="chase" class="on">Chase</button><button data-v="onboard">Onboard</button><button data-v="side">Trackside</button><button data-v="heli">Helicopter</button><button data-v="free">Free</button></div>
 </section>
-<footer>Unofficial project, not affiliated with Formula 1, the FIA or any team. Circuit maps: TUMFTM racetrack-database (LGPL-3.0).</footer>
+<footer>Unofficial project, not affiliated with Formula 1, the FIA or any team. Circuit maps: TUMFTM racetrack-database (LGPL-3.0). Heights and DRS zones derived from OpenF1 (openf1.org), CC BY-NC-SA 4.0.</footer>
 <script type="module" src="app.js"></script>
 </body>
 </html>

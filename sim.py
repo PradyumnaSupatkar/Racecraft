@@ -3,10 +3,13 @@
 Car: a point mass with a grip limit that grows with speed (downforce), a friction ellipse shared
 by cornering and braking/traction, limited engine power and aerodynamic drag. Steering asks for a
 share of the available cornering grip and cannot change instantly. Leaving the track ends the run.
+
+Hills (real circuits): gravity pulls along the slope, and a dip presses the car down (more grip) while
+a crest lifts it (less).
 """
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 import numpy as np
 import torch
@@ -29,12 +32,15 @@ class Car:
     steer_time: float = 0.30  # s from straight to full cornering grip
     min_radius: float = 9.0   # m
 
-    def grip(self, v, wash=0.0):
-        """wash: share of the downforce lost behind another car."""
-        return self.mu * (G + 0.5 * RHO * self.cla * v * v / self.mass * (1 - wash))
+    def grip(self, v, wash=0.0, lift=0.0):
+        """wash: share of the downforce lost behind another car. lift: m/s^2 the road presses (+) or drops away (-)."""
+        return self.mu * (G + lift + 0.5 * RHO * self.cla * v * v / self.mass * (1 - wash))
 
     def drag(self, v):
         return 0.5 * RHO * self.cda * v * v / self.mass
+
+
+RACE_CAR = replace(Car(), cda=1.58)     # Car is matched to qualifying, where DRS is open all along the straights (fit_air.py)
 
 
 def profile(line: dict, car: Car) -> tuple[np.ndarray, float]:
@@ -70,7 +76,8 @@ LOOK = [0, 8, 16, 25, 35, 45, 57, 70, 85, 100, 120, 140, 165, 190, 220, 250, 290
 
 class Sim:
     DT, SUB = 0.1, 4
-    OBS = 7 + 4 * len(LOOK)
+    HILLS = True
+    OBS = 7 + 6 * len(LOOK)
     ACT = 2                        # steering, throttle(+)/brake(-)
 
     def __init__(self, names: list[str], n: int, device="cuda", car: Car = Car(), seed: int = 0):
@@ -79,27 +86,30 @@ class Sim:
         T = [tracks.load(x) for x in names]
         cat = lambda key: torch.tensor(np.concatenate([t[key] for t in T]), dtype=torch.float32, device=self.dev)  # noqa: E731
         self.xy, self.psi, self.k, self.wl, self.wr = (cat(x) for x in ("xy", "psi", "k", "wl", "wr"))
+        self.slope, self.dip = cat("slope") * self.HILLS, cat("dip") * self.HILLS
         self.len = torch.tensor([len(t["xy"]) for t in T], device=self.dev)
         self.off = torch.cumsum(self.len, 0) - self.len
         self.ds = torch.tensor([t["ds"] for t in T], dtype=torch.float32, device=self.dev)
         self.vref = torch.tensor(np.concatenate([start_speed(t, car) for t in T]), dtype=torch.float32, device=self.dev)
         # road ahead as stretches, not points: mean and sharpest curvature between one look-ahead distance
         # and the next, so that a short corner can't hide between two points (it could until run 2)
-        mean, peak = [], []
+        mean, peak, up, lift = [], [], [], []
         for t in T:
             k, m = t["k"], len(t["k"])
             e = np.r_[LOOK, 480] / t["ds"]
             lo, hi = np.floor(e[:-1]).astype(int), np.maximum(np.ceil(e[1:]).astype(int), np.floor(e[:-1]).astype(int) + 1)
             kk = np.r_[k, k, k][:m + hi.max() + 1]
-            cs = np.r_[0, np.cumsum(kk)]
             i = np.arange(m)
-            mean.append(np.stack([(cs[i + b] - cs[i + a]) / (b - a) for a, b in zip(lo, hi)], 1))
+            for x, to in ((k, mean), (t["slope"], up), (t["dip"], lift)):
+                cs = np.r_[0, np.cumsum(np.r_[x, x, x][:len(kk)])]
+                to.append(np.stack([(cs[i + b] - cs[i + a]) / (b - a) for a, b in zip(lo, hi)], 1))
             pk = []
             for a, b in zip(lo, hi):
                 f = maximum_filter1d(np.abs(k), b - a, mode="wrap", origin=-((b - a) // 2))
                 pk.append(np.roll(f, -a))
             peak.append(np.stack(pk, 1))
-        self.kmean, self.kpeak = (torch.tensor(np.concatenate(x), dtype=torch.float32, device=self.dev) for x in (mean, peak))
+        self.kmean, self.kpeak, up, lift = (torch.tensor(np.concatenate(x), dtype=torch.float32, device=self.dev) for x in (mean, peak, up, lift))
+        self.hill = torch.cat([up * 10, lift * 500], 1) * self.HILLS                # the same for slope and dips
         self.look = torch.tensor(LOOK, dtype=torch.float32, device=self.dev)
         self.win = torch.arange(-3, 9, device=self.dev)
         self.track = torch.arange(n, device=self.dev) % len(names)
@@ -108,6 +118,8 @@ class Sim:
         self.h, self.v, self.q = z(), z(), z()       # heading, speed, share of cornering grip in use
         self.s, self.e, self.dist = z(), z(), z()    # along-track position, offset (left +), distance done
         self.last = torch.zeros(n, 2, device=self.dev)
+        self.flap = 0.0                     # share of drag shed by an open rear wing (race.py)
+        self.hold = z()                     # s until this car may move: the wait on the grid
         self.tow, self.wash = 0.0, 0.0      # shares of drag and downforce lost behind other cars (race.py)
         self.pace = torch.ones(n, 2, device=self.dev)      # this car's power and grip against the standard car
         self.reset(torch.ones(n, dtype=torch.bool, device=self.dev))
@@ -137,7 +149,7 @@ class Sim:
         d = torch.remainder(self.h - self.psi[i] + torch.pi, 2 * torch.pi) - torch.pi
         a = self.at(self.s[:, None] + self.look)
         return torch.cat([torch.stack([self.v / 50 - 1, self.e / 6, torch.sin(d) * 3, torch.cos(d), self.q], 1),
-                          self.last, self.kmean[i] * 40, self.kpeak[i] * 20, self.wl[a] / 6 - 1, self.wr[a] / 6 - 1], 1)
+                          self.last, self.kmean[i] * 40, self.kpeak[i] * 20, self.wl[a] / 6 - 1, self.wr[a] / 6 - 1, self.hill[i]], 1)
 
     def touch(self, t):
         """Contact between cars, t seconds into the step. A car on its own has none."""
@@ -146,15 +158,19 @@ class Sim:
         """Returns progress along the centreline this step (m) and the off-track mask."""
         act = act.clamp(-1, 1)
         c, dt = self.car, self.DT / self.SUB
+        i = self.at(self.s)
+        slope, dip = self.slope[i], self.dip[i]
+        self.hold = (self.hold - self.DT).clamp(min=0)
+        go = self.hold <= 0
         for sub in range(self.SUB):
-            g = c.grip(self.v, self.wash) * self.pace[:, 1]
+            g = c.grip(self.v, self.wash, (dip * self.v * self.v).clamp(min=-0.7 * G)) * self.pace[:, 1]
             self.q = self.q + (act[:, 0] - self.q).clamp(-dt / c.steer_time, dt / c.steer_time)
             v2 = self.v * self.v
             k = self.q * torch.minimum(g / v2.clamp(min=1.0), torch.full_like(g, 1 / c.min_radius))
             left = g * torch.sqrt((1 - (v2 * k / g) ** 2).clamp(min=0))
             push = torch.minimum(c.power * self.pace[:, 0] / (c.mass * self.v.clamp(min=5)), c.traction * left)
-            a = torch.where(act[:, 1] > 0, act[:, 1] * push, act[:, 1] * left) - c.drag(self.v) * (1 - self.tow)
-            v0, self.v = self.v, (self.v + a * dt).clamp(min=3.0)
+            a = torch.where(act[:, 1] > 0, act[:, 1] * push, act[:, 1] * left) - c.drag(self.v) * (1 - self.tow) * (1 - self.flap) - G * slope
+            v0, self.v = self.v, torch.maximum(self.v + a * dt, self.v.clamp(max=3.0)) * go      # never below 3 m/s once it is moving
             vm = 0.5 * (v0 + self.v)
             hm = self.h + 0.5 * vm * k * dt
             self.h = self.h + vm * k * dt

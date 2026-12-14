@@ -8,6 +8,7 @@ not typical races; the counts over all starts are saved beside them.
 import json
 import os
 
+import numpy as np
 import torch
 
 import tracks
@@ -17,6 +18,7 @@ from planner import Planner, field, load_solo
 from race import Race
 
 PER, SECONDS, EDGE = 24, 75, 0.05
+LAPS, LIGHTS = 3, 6.0      # laps from the grid; s of waiting for the lights in the recording
 
 
 @torch.no_grad()
@@ -38,7 +40,7 @@ def main(firm=True):
     close = torch.zeros(E, device=sim.dev)
     for t in range(int(SECONDS / sim.DT)):
         act = plan.act()
-        rows.append(torch.stack([sim.p[:, 0], sim.p[:, 1], sim.h, sim.v, act[:, 1], sim.q, sim.prg + base], 1).cpu())
+        rows.append(torch.stack([sim.p[:, 0], sim.p[:, 1], sim.h, sim.v, act[:, 1], sim.q, sim.prg + base, sim.flap / sim.air.drs if t else sim.q * 0], 1).cpu())
         _, off = sim.step(act)
         passed = torch.where(live & sim.passed[:, 0, 1] & (passed > 1e8), torch.full_like(passed, t * sim.DT), passed)
         touch = torch.maximum(touch, sim.hit.view(E, 2).amax(1) * live)
@@ -46,7 +48,7 @@ def main(firm=True):
         live = live & ~off.view(E, 2).any(1) & ~sim.crash
         lasted += live
     X = torch.stack(rows).numpy()
-    folder = "race_firm" if firm else "race"
+    folder = "duel" if firm else "duel_soft"
     os.makedirs(os.path.join(OUT, folder), exist_ok=True)
     index = []
     for j, n in enumerate(names):
@@ -55,7 +57,7 @@ def main(firm=True):
         got = [r for r in ok if 8 < float(passed[r]) < SECONDS - 5]
         r = max(got or ok, key=lambda r: float(close[r]))        # the closest fight
         end = int(lasted[r]) + 1
-        cars = [{**car_doc(0, {"rows": X[:, 2 * r + c], "cross": [], "off": False}, end, 0), "name": nm}
+        cars = [{**car_doc(0, {"rows": X[:, 2 * r + c], "cross": [], "off": False}, end, 0), "name": nm, "w": X[:end, 2 * r + c, 7].astype(int).tolist()}
                 for c, nm in ((1, "Car ahead"), (0, "Chasing car, 5% better"))]
         info = {"name": n, "passes": sum(float(passed[r]) < 1e8 for r in mine), "starts": len(mine),
                 "passed_at": round(float(passed[r]), 1) if got else None, "touch": round(float(touch[r]), 1)}
@@ -66,24 +68,25 @@ def main(firm=True):
 
 
 def group(cars=6, per=10, firm=True):
-    """One race per circuit with more cars: of several starts, the one with the most passes in which everybody finishes."""
+    """One race per circuit with more cars, over LAPS laps from the grid: of several starts, the one with the most passes in which everybody finishes."""
     names = tracks.TRAIN
-    out, events, sim, X = field(load_solo(), cars, names, per * len(names), SECONDS, seed=2026, record=True, firm=firm)
+    out, events, sim, X = field(load_solo(), cars, names, per * len(names), laps=LAPS, seed=2026, record=True, firm=firm, say=300)
     print(cars, "cars", out, flush=True)
-    folder = f"race{cars}" + ("_firm" if firm else "")
+    folder = f"grid{cars}" + ("" if firm else "_soft")
     os.makedirs(os.path.join(OUT, folder), exist_ok=True)
     gone, pace, index = sim.out.view(-1, cars).cpu().numpy(), sim.pace.mean(1).view(-1, cars).cpu().numpy(), []
     for j, n in enumerate(names):
         mine = range(j, per * len(names), len(names))
         count = {r: sum(e["race"] == r for e in events) for r in mine}
         r = max(mine, key=lambda r: (count[r] - 3 * gone[r].sum()))
-        docs = []
+        docs, last = [], int(max(sim.finish[cars * r:cars * (r + 1)].nan_to_num(0).tolist()) / sim.DT) + 25
         for c in range(cars):
-            x = X[:, cars * r + c]
+            x = X[:last, cars * r + c]
+            x = np.concatenate([np.repeat(x[:1], int(LIGHTS / sim.DT), 0), x])       # on the grid, waiting for the lights
             end = int((x[:, 7] == 0).sum())
             docs.append({**car_doc(0, {"rows": x[:end], "cross": [], "off": end < len(x)}, len(x), 0),
-                         "name": f"Car {c + 1}", "pace": round(float(pace[r, c] - 1) * 100, 1)})
-        info = {"name": n, "passes": count[r], "starts": per, "all_passes": sum(count.values()), "out": int(gone[r].sum()), "field": cars}
+                         "w": x[:end, 8].astype(int).tolist(), "name": f"Car {c + 1}", "pace": round(float(pace[r, c] - 1) * 100, 1)})
+        info = {"name": n, "passes": count[r], "starts": per, "all_passes": sum(count.values()), "out": int(gone[r].sum()), "field": cars, "laps": LAPS, "lights": LIGHTS}
         write(os.path.join("..", folder, n + ".json"), {**info, "cars": docs})
         index.append(info)
         print(info, flush=True)

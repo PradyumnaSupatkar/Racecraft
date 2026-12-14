@@ -101,15 +101,51 @@ def random_circuit(seed: int) -> tuple[np.ndarray, np.ndarray]:
     return xy.copy(), np.clip(w, 3.8, 9.0)
 
 
+def real(name: str, t: dict) -> dict:
+    """Adds what real_tracks.py measured: height of the road z (m), and the DRS zones as (detection point,
+    start, length) in m. Detection is put 50 m before the last corner that leads onto the straight: the
+    rule of thumb F1 follows, not the official point, which is not in the data. Flat and no zones if not measured."""
+    n, ds, path = len(t["xy"]), t["ds"], os.path.join(ROOT, "data", "real", name + ".npz")
+    t["z"], t["zones"] = np.zeros(n), []
+    if os.path.exists(path):
+        f = np.load(path)
+        t["z"] = f["z"]
+        corner = np.abs(t["k"]) > 1 / 150
+        for a, b in f["zones"]:
+            i = int(a / ds)
+            while not corner[i % n]:
+                i -= 1
+            while corner[i % n]:
+                i -= 1
+            t["zones"].append(((i * ds - 50) % (n * ds), float(a), float((b - a) % (n * ds))))
+    return hills(t)
+
+
+def random_hills(seed: int, n: int, ds: float) -> np.ndarray:
+    """Made-up height for a random circuit, from flat to about as steep and bumpy as the real ones."""
+    r = np.random.default_rng(50_000 + seed)
+    z = sum(gaussian_filter1d(r.normal(size=n), s / ds, mode="wrap") * s ** 1.5 for s in (r.uniform(35, 70), r.uniform(90, 250)))
+    h = hills({"xy": np.zeros((n, 2)), "ds": ds, "z": z})
+    return z * min(r.uniform(0, 0.13) / np.abs(h["slope"]).max(), 0.0025 / np.abs(h["dip"]).max())
+
+
+def hills(t: dict) -> dict:
+    """Slope and how fast it changes (1/m, positive in a dip), over about 20 m."""
+    z, h = t.setdefault("z", np.zeros(len(t["xy"]))), 5 * t["ds"]
+    t["slope"], t["dip"] = (np.roll(z, -5) - np.roll(z, 5)) / (2 * h), (np.roll(z, -5) - 2 * z + np.roll(z, 5)) / h ** 2
+    t.setdefault("zones", [])
+    return t
+
+
 @functools.lru_cache(None)
 def load(name: str) -> dict:
     if ":" in name and not name.startswith("random:"):
         how, base = name.split(":", 1)
         t = load(base)
-        xy, wr, wl = t["xy"], t["wr"], t["wl"]
+        xy, wr, wl, z = t["xy"], t["wr"], t["wl"], t["z"] if how == "mirror" else t["z"][::-1]
         xy, wr, wl = (xy * [1, -1], wl, wr) if how == "mirror" else (xy[::-1], wl[::-1], wr[::-1])
-        xy, psi, k, w, L = closed_spline(xy, np.stack([wr, wl], 1))
-        return {"name": name, "xy": xy, "psi": psi, "k": k, "wr": w[:, 0], "wl": w[:, 1], "L": L, "ds": L / len(xy)}
+        xy, psi, k, w, L = closed_spline(xy, np.stack([wr, wl, z], 1))
+        return hills({"name": name, "xy": xy, "psi": psi, "k": k, "wr": w[:, 0], "wl": w[:, 1], "z": w[:, 2], "L": L, "ds": L / len(xy)})
     if name.startswith("random:"):
         seed = int(name[7:])
         while True:       # skip shapes with a kink or a corner whose centre lies on the road
@@ -117,10 +153,11 @@ def load(name: str) -> dict:
             if 1 / np.abs(k).max() > 5.5 and np.all(np.maximum(k * w[:, 1], -k * w[:, 0]) < 1.0):
                 break
             seed += 100_000
-        return {"name": name, "xy": xy, "psi": psi, "k": k, "wr": w[:, 0], "wl": w[:, 1], "L": L, "ds": L / len(xy)}
+        return hills({"name": name, "xy": xy, "psi": psi, "k": k, "wr": w[:, 0], "wl": w[:, 1],
+                      "z": random_hills(int(name[7:]), len(xy), L / len(xy)), "L": L, "ds": L / len(xy)})
     raw = np.loadtxt(os.path.join(ROOT, "tracks", name + ".csv"), delimiter=",", comments="#")
     xy, psi, k, w, L = closed_spline(raw[:, :2], raw[:, 2:4])
-    return {"name": name, "xy": xy, "psi": psi, "k": k, "wr": w[:, 0], "wl": w[:, 1], "L": L, "ds": L / len(xy)}
+    return real(name, {"name": name, "xy": xy, "psi": psi, "k": k, "wr": w[:, 0], "wl": w[:, 1], "L": L, "ds": L / len(xy)})
 
 
 @functools.lru_cache(None)

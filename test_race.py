@@ -5,7 +5,7 @@ import torch
 
 import tracks
 from race import CRASH, LENGTH, Air, Race
-from sim import Sim
+from sim import RACE_CAR, Sim
 
 COAST = [0.0, 0.0]
 
@@ -40,7 +40,7 @@ def both_ways(a, b, n, act=(COAST, COAST)):
 
 def test_a_pair_far_apart_drives_like_two_solo_cars():
     r = duel((0, 1, 60, 0), (900, -1, 50, 0), air=Air())
-    s = Sim(["Monza"], 2, "cpu")
+    s = Sim(["Monza"], 2, "cpu", RACE_CAR)
     s.reset(torch.ones(2, dtype=torch.bool), s=torch.tensor([60.0, 960.0]), v=torch.tensor([60.0, 50.0]), e=torch.tensor([1.0, -1.0]))
     for _ in range(30):
         a = torch.tensor([[0.1, 1.0], [-0.1, -0.3]])
@@ -112,18 +112,75 @@ def test_pushed_off_is_the_pushers_bill():
 def test_slipstream_and_dirty_air():
     full = ([0.0, 1.0], [0.0, 1.0])
     gain = {}
-    for name, air in (("none", Air(0, 35, 0, 20)), ("tow", Air(wash=0))):
+    for name, air in (("none", Air(0, 35, 0, 20)), ("tow", Air(tow=0.25, tow_len=35, wash=0))):
         r = duel((0, 0, 78, 0), (20, 0, 78, 0), air=air)
         run(r, 30, full)
         gain[name] = float(r.prg[1] - r.prg[0])
     assert gain["none"] > 19.5 and 1 < gain["none"] - gain["tow"] < 6, gain
     r = duel((0, 0, 60, 0), (10, 0, 60, 0), air=Air())
     r.wake()
-    assert r.tow[0] > 0.15 and r.wash[0] > 0.15 and r.tow[1] == 0 and r.wash[1] == 0
+    assert r.tow[0] > 0.06 and r.wash[0] > 0.15 and r.tow[1] == 0 and r.wash[1] == 0
     near = float(r.wash[0])
     r = duel((0, 3, 60, 0), (10, -3, 60, 0), air=Air())
     r.wake()
     assert r.wash[0] < 0.1 * near                       # out of line: clean air
+
+
+def test_drs_only_within_a_second_and_until_braking():
+    if not tracks.load("Monza")["zones"]:
+        return print("    (no DRS zones: run real_tracks.py)")
+    det, start, _ = tracks.load("Monza")["zones"][1]                        # the straight after Lesmo
+    full = ([0.0, 1.0], [0.0, 1.0])
+    for gap, want in ((40, True), (120, False)):
+        r = duel((0, 0, 50, 0), (gap, 0, 50, 0), air=Air(tow=0, wash=0), s=start - 100)
+        r.right[:] = False
+        s0 = r.s.clone()
+        # cross the detection point: stand in for the bend between it and the straight
+        r.s = torch.tensor([det + 1.0, det + 1.0 + gap])
+        r.detect(torch.tensor([det - 4.0, det - 4.0 + gap]))
+        r.s = s0
+        assert r.right[:, 1].tolist() == [want, False], (gap, r.right)
+        opened = 0
+        for k in range(50):
+            r.step(torch.tensor(full if k < 40 else ([0.0, -0.5], [0.0, -0.5])))
+            opened += int(r.open[0])
+            assert not bool(r.open[1])
+        assert (opened > 15) == want and not bool(r.open[0]) and not bool(r.right[0, 1]), opened
+    r = duel((0, 0, 50, 0), (40, 0, 50, 0), s=det - 2)                       # first lap from the grid: no DRS
+    r.drs_from[:] = 5000.0
+    r.step(torch.tensor(full))
+    assert not bool(r.right.any())
+
+
+def test_grid_start():
+    r = Race(tracks.TRAIN, 130, 6, "cpu", seed=5, alone=0.0)
+    r.grid()
+    i = r.at(r.s)
+    assert bool(((r.e < r.wl[i] - 1) & (r.e > 1 - r.wr[i])).all()) and float(r.v.max()) == 0
+    P = r.prg.view(130, 6).sort(1, descending=True).values
+    assert torch.allclose(P[:, :-1] - P[:, 1:], torch.tensor(8.0)) and float(P.max()) < -LENGTH / 2
+    full = torch.tensor([[0.0, 1.0]]).expand(r.n, 2)
+    r.step(full)
+    assert float(r.v.max()) == 0                                            # nobody reacts within 0.1 s
+    for _ in range(29):
+        _, off = r.step(full)
+        assert not bool(off.any())
+    assert 30 < float(r.v.mean()) < 40 and float(r.hit.max()) == 0, float(r.v.mean())       # about 130 km/h after 3 s, a little quick
+
+
+def test_hills_slow_the_climb():
+    z = torch.zeros(1)
+    v = {}
+    for hills in (True, False):
+        Sim.HILLS = hills
+        s = Sim(["Spa"], 1, "cpu")
+        s.reset(torch.ones(1, dtype=torch.bool), s=z + 1400, v=z + 80, e=z)     # the climb after Eau Rouge
+        for _ in range(10):
+            s.step(torch.tensor([[0.0, 1.0]]))
+        v[hills] = float(s.v)
+    Sim.HILLS = True
+    if tracks.load("Spa")["z"].any():
+        assert 0.3 < v[False] - v[True] < 2.5, v
 
 
 def test_pass_is_counted_once():

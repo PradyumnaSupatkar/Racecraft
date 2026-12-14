@@ -27,6 +27,11 @@ settings. Each is tested once with best.pt and reported whatever it shows; no se
 Change: seed 1 was stopped at iteration 1000 to free the laptop, before it was tested, and seed 2 had
 not started. Both run again from the start with repeats.py; the rule above is unchanged.
 
+Hills, written down before solo4 was trained: the simulator now has the real heights, and solo4 is solo3
+trained further on hilly circuits in the race car (train.py --start ... --race). It gets the same test, once, with the
+same pass mark; the line times stay those of a flat road. The unseen circuits have been looked at with
+earlier drivers, so this is a check that nothing broke, not a fresh test.
+
   python test_solo.py --run solo
 """
 import argparse
@@ -35,12 +40,12 @@ import torch
 
 import tracks
 from sim import Car, Sim, profile
-from train import Policy, lap_times
+from train import lap_times, load_policy
 
 
 @torch.no_grad()
-def reliability(net, names, per=200):
-    sim = Sim(names, per * len(names), "cuda", seed=123)
+def reliability(net, names, car=Car(), per=200):
+    sim = Sim(names, per * len(names), "cuda", car, seed=123)
     L = (sim.len * sim.ds)[sim.track]
     alive = torch.ones(sim.n, dtype=torch.bool, device=sim.dev)
     done = ~alive
@@ -58,14 +63,14 @@ def main():
     ap.add_argument("--run", default="solo")
     a = ap.parse_args()
     ck = torch.load(f"checkpoints/{a.run}/best.pt", map_location="cuda", weights_only=False)
-    net = Policy().cuda()
-    net.load_state_dict(ck["model"])
-    laps, rel = lap_times(net, tracks.ALL), reliability(net, tracks.ALL)
+    net = load_policy(f"checkpoints/{a.run}/best.pt")
+    car = Car(**ck["car"])
+    laps, rel = lap_times(net, tracks.ALL, car=car), reliability(net, tracks.ALL, car)
     out, gaps = [f"driver: {a.run}, iteration {ck['iter']}, seed {ck['args']['seed']}", "",
                  f"{'circuit':12s} {'':8s} {'line':>7s} {'driver':>7s} {'gap':>7s}  full laps"], {True: [], False: []}
     dev = tracks.DEV if "random" in ck["args"] else []
     for n in [t for t in tracks.TRAIN if t not in dev] + dev + tracks.HELD_OUT:
-        ref, lap, h = profile(tracks.racing_line(n), Car())[1], laps[n], n in tracks.HELD_OUT
+        ref, lap, h = profile(tracks.racing_line(n), car)[1], laps[n], n in tracks.HELD_OUT
         gap = lap / ref - 1 if lap else None
         if n not in dev:
             gaps[h].append(gap)

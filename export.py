@@ -9,7 +9,7 @@ import torch
 
 import tracks
 from sim import Car, Sim, profile
-from train import Policy
+from train import load_policy
 
 OUT = os.path.join(tracks.ROOT, "viewer", "data")
 
@@ -19,8 +19,7 @@ def runs(ckpt, names, e0, seconds=240):
     """Per circuit: rows of x, y, heading, speed, pedal, steering share, distance every 0.1 s until
     the car leaves the track, and the times at which it crossed the line."""
     sim = Sim(names, len(names), "cpu")
-    net = Policy()
-    net.load_state_dict(ckpt["model"])
+    net = load_policy(ckpt["path"], "cpu")
     z = torch.zeros(len(names))
     sim.reset(torch.ones(len(names), dtype=torch.bool), s=z.clone(), v=z + 20, e=z + e0)
     L = (sim.len * sim.ds).numpy()
@@ -55,9 +54,11 @@ def main():
     ap.add_argument("--stages", nargs="+", default=["iter30", "iter60", "iter120", "iter250", "best"])
     a = ap.parse_args()
     os.makedirs(OUT, exist_ok=True)
+    Sim.HILLS = False        # this driver learned on flat circuits, and its results are from them; the hills are drawn only
     stages = []
     for i, s in enumerate(a.stages):
         ck = torch.load(os.path.join(a.ckpt, s + ".pt"), map_location="cpu", weights_only=False)
+        ck["path"] = os.path.join(a.ckpt, s + ".pt")
         stages.append({"ck": ck, "iter": ck["iter"], "runs": runs(ck, tracks.ALL, (-1) ** i * 1.2 * ((i + 1) // 2))})
     per = stages[0]["ck"]["args"]["envs"] * stages[0]["ck"]["args"]["horizon"]
     index = []
@@ -75,6 +76,7 @@ def main():
         doc = {"name": n, "held_out": n in tracks.HELD_OUT, "L": round(t["L"], 1), "dt": Sim.DT, "ref": round(ref, 2),
                "cx": t["xy"][:, 0].round(2).tolist(), "cy": t["xy"][:, 1].round(2).tolist(), "psi": t["psi"].round(4).tolist(),
                "k": t["k"].round(5).tolist(), "wl": t["wl"].round(2).tolist(), "wr": t["wr"].round(2).tolist(),
+               "z": t["z"].round(2).tolist(), "zones": [[round(x, 1) for x in z] for z in t["zones"]],
                "line": line["xy"][::3].round(2).tolist(), "cars": cars}
         with open(os.path.join(OUT, n + ".json"), "w") as f:
             json.dump(doc, f, separators=(",", ":"))

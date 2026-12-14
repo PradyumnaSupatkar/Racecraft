@@ -12,7 +12,7 @@ import torch
 from torch import nn
 
 import tracks
-from sim import Car, Sim, profile
+from sim import RACE_CAR, Car, Sim, profile
 
 
 class Policy(nn.Module):
@@ -31,6 +31,15 @@ class Policy(nn.Module):
 
     def value(self, o):
         return self.vf(o)[:, 0] * 10
+
+
+def load_policy(path, device="cuda"):
+    """A saved driver. One from before the hills gets inputs for them that do nothing yet."""
+    net, z = Policy().to(device), torch.load(path, map_location=device, weights_only=False)["model"]
+    for k in ("pi.0.weight", "vf.0.weight"):
+        z[k] = nn.functional.pad(z[k], (0, Sim.OBS - z[k].shape[1]))
+    net.load_state_dict(z)
+    return net.eval()
 
 
 @torch.no_grad()
@@ -76,16 +85,32 @@ def main():
     ap.add_argument("--random", type=int, default=400, help="number of random circuits")
     ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--resume", action="store_true", help="carry on from <out>/state.pt if it exists")
+    ap.add_argument("--start", help="begin from this saved driver instead of from nothing")
+    ap.add_argument("--race", action="store_true", help="also practise standing starts and the extra speed of DRS and slipstream")
     ap.add_argument("--out", default="checkpoints/solo")
     ap.add_argument("--snap", type=int, nargs="*", default=[10, 30, 60, 120, 250, 500], help="keep these stages of learning")
     a = ap.parse_args()
     torch.manual_seed(a.seed)
     os.makedirs(a.out, exist_ok=True)
     names = tracks.training_set(a.random)
-    sim = Sim(names, a.envs, "cuda", seed=a.seed)
-    net = Policy().cuda()
+    car = RACE_CAR if a.race else Car()
+    sim = Sim(names, a.envs, "cuda", car, seed=a.seed)
+    net = load_policy(a.start).train() if a.start else Policy().cuda()
+    if a.start:
+        with torch.no_grad():
+            net.logstd.clamp_(min=-2.0)
+    if a.race:
+        sim.flap = torch.zeros(a.envs, device="cuda")
+
+    def fresh(m):
+        """New places for the cars in m. With --race, one in ten from standstill and half of them with less drag."""
+        sim.reset(m)
+        if a.race:
+            u = torch.rand(a.envs, 3, device="cuda")
+            sim.v = torch.where(m & (u[:, 0] < 0.1), torch.zeros_like(sim.v), sim.v)
+            sim.flap = torch.where(m, (u[:, 1] < 0.5) * 0.25 * u[:, 2], sim.flap)
     opt = torch.optim.Adam(net.parameters(), lr=a.lr, eps=1e-5)
-    ref = {t: profile(tracks.racing_line(t), Car())[1] for t in tracks.TRAIN}
+    ref = {t: profile(tracks.racing_line(t), car)[1] for t in tracks.TRAIN}
     T, B = a.horizon, a.envs
     buf = lambda *s: torch.zeros(T, B, *s, device="cuda")  # noqa: E731
     O, A, LP, R, D, V = buf(Sim.OBS), buf(2), buf(), buf(), buf(), buf()
@@ -93,7 +118,7 @@ def main():
     best, first, spent = 1e9, 1, 0.0
     state = os.path.join(a.out, "state.pt")
     # everything that changes during training, so a resumed run carries on exactly where it stopped
-    cars = ("p", "h", "v", "q", "s", "e", "dist", "last")
+    cars = ("p", "h", "v", "q", "s", "e", "dist", "last") + (("flap",) if a.race else ())
     if a.resume and os.path.exists(state):
         z = torch.load(state, map_location="cuda", weights_only=False)
         same = lambda d: {k: v for k, v in d.items() if k not in ("resume", "out")}  # noqa: E731
@@ -118,7 +143,7 @@ def main():
         os.replace(tmp, state)
 
     def save(name, it):
-        torch.save({"model": net.state_dict(), "iter": it, "args": vars(a), "car": vars(Car())}, os.path.join(a.out, name))
+        torch.save({"model": net.state_dict(), "iter": it, "args": vars(a), "car": vars(car)}, os.path.join(a.out, name))
     if first == 1:
         save("iter0.pt", 0)
     for it in range(first, a.iters + 1):
@@ -138,7 +163,7 @@ def main():
                 if cut.any():
                     R[t] += a.gamma * net.value(sim.obs()) * cut.float()
                 D[t] = (off | cut).float()
-                sim.reset(off | cut)
+                fresh(off | cut)
             nv, adv, ADV = net.value(sim.obs()), torch.zeros(B, device="cuda"), torch.zeros_like(R)
             for t in reversed(range(T)):
                 nxt = nv if t == T - 1 else V[t + 1]
@@ -170,7 +195,7 @@ def main():
         if it in a.snap:
             save(f"iter{it}.pt", it)
         if it % 50 == 0 or it == 1:
-            lt = lap_times(net, tracks.TRAIN)     # never tracks.HELD_OUT: those are for the final check
+            lt = lap_times(net, tracks.TRAIN, car=car)     # never tracks.HELD_OUT: those are for the final check
             part = {}
             for key, sub in (("train", [t for t in tracks.TRAIN if t not in tracks.DEV]), ("dev", tracks.DEV)):
                 g = [lt[t] / ref[t] - 1 for t in sub if lt[t]]

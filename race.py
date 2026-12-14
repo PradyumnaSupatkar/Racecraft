@@ -3,8 +3,12 @@
 Cars are grouped in races of M; cars M*r .. M*r+M-1 share a circuit. The car model is sim.py's.
 
 Air. A car loses drag (slipstream) and downforce (dirty air) behind another one, fading with the gap
-along the track and with the sideways offset. The sizes are assumptions, not fitted to anything: the
-experiments switch each effect off to see what it does to overtaking.
+along the track and with the sideways offset. Slipstream and DRS are fitted to the speed real cars gain on
+straights (real_air.py, fit_air.py) and were fixed before any real overtake was looked at. Dirty air is
+an assumption.
+
+DRS, as in F1 from 2011 to 2025. A car that crosses a detection point within a second of the car ahead may
+open its rear wing in the zone that follows, until it brakes. Not on the first lap of a race from the grid.
 
 Contact. Cars are 5.4 x 2.0 m boxes. A touch is a mostly inelastic bump that changes speed and
 direction; there is no damage, but a hit at more than CRASH m/s ends the race for both.
@@ -23,7 +27,8 @@ from dataclasses import dataclass
 
 import torch
 
-from sim import Car, Sim
+import tracks
+from sim import RACE_CAR, Sim
 
 LENGTH, WIDTH = 5.4, 2.0      # m
 BOUNCE = 0.2                  # share of the closing speed that comes back
@@ -34,19 +39,24 @@ SEE = 200.0                   # m, how far ahead and behind a driver sees other 
 
 @dataclass(frozen=True)
 class Air:
-    tow: float = 0.25         # drag lost right behind another car
-    tow_len: float = 35.0     # m over which that fades to about a third
+    tow: float = 0.083        # drag lost right behind another car
+    tow_len: float = 88.0     # m over which that fades to about a third
     wash: float = 0.30        # downforce lost right behind another car
     wash_len: float = 20.0    # m
+    drs: float = 0.146        # drag lost with the rear wing open
+
+
+DRS_GAP = 1.0                 # s
 
 
 class Race(Sim):
     SLOT = 7
     OBS = Sim.OBS + 4 + 2 * SLOT
 
-    def __init__(self, names, races, cars=2, device="cuda", car=Car(), air=Air(), seed=0, spread=0.03, alone=0.15):
+    def __init__(self, names, races, cars=2, device="cuda", car=RACE_CAR, air=Air(), seed=0, spread=0.03, alone=0.15):
         self.M, self.E, self.air, self.spread, self.alone = cars, races, air, spread, alone
         self.ready = False
+        Z = [tracks.load(x)["zones"] for x in names]
         super().__init__(names, races * cars, device, car, seed)
         self.track = (torch.arange(self.n, device=self.dev) // cars) % len(names)
         z = lambda *s: torch.zeros(*s, device=self.dev)  # noqa: E731
@@ -57,6 +67,11 @@ class Race(Sim):
         self.by = torch.arange(self.n, device=self.dev)
         self.pay, self.hit = z(self.n), z(self.n)
         self.out = torch.zeros(self.n, dtype=torch.bool, device=self.dev)
+        # DRS zones per circuit: detection point, start, length (m); unused places never match
+        k = max([len(x) for x in Z] + [1])
+        self.zones = torch.tensor([[*x, *[(-1e9, -1e9, 0.0)] * (k - len(x))] for x in Z], dtype=torch.float32, device=self.dev)
+        self.right = torch.zeros(self.n, k, dtype=torch.bool, device=self.dev)      # may this car open its wing in that zone?
+        self.drs_from = z(self.n) - 1e9                 # distance at which DRS is switched on
         self.upper = torch.triu(torch.ones(cars, cars, dtype=torch.bool, device=self.dev), 1)
         # how much speed must come off in the next 200 m, to start more runs before heavy braking
         st = []
@@ -93,9 +108,51 @@ class Race(Sim):
         self.prg = torch.where(mm, place.flatten(), self.prg)
         self.wrong = torch.where(mm, torch.zeros_like(self.wrong), self.wrong)
         self.out = self.out & ~mm
+        self.right, self.hold = self.right & ~mm[:, None], torch.where(mm, torch.zeros_like(self.hold), self.hold)
+        self.drs_from = torch.where(mm, torch.full_like(self.drs_from, -1e9), self.drs_from)
         P = self.prg.view(E, M)
         self.order = torch.where(m[:, None, None], (P[:, None] > P[:, :, None]).float(), self.order)
         self.apart = torch.where(m[:, None, None], torch.full_like(self.apart, 9.0), self.apart)
+
+    def grid(self, m=None):
+        """Standing start: two staggered columns, 8 m between places, in random order, first place 8 m before the
+        line. Every driver reacts to the lights in 0.15 to 0.35 s."""
+        E, M = self.E, self.M
+        m = torch.ones(E, dtype=torch.bool, device=self.dev) if m is None else m
+        r = lambda *s: torch.rand(*s, device=self.dev, generator=self.rng)  # noqa: E731
+        place = r(E, M).argsort(1)                      # 0 is pole
+        back = -8.0 * (place + 1).flatten() - LENGTH / 2
+        L = (self.len * self.ds)[self.track]
+        i = self.at(torch.remainder(back, L))
+        e = torch.where(place.flatten() % 2 == 0, 1.0, -1.0) * (0.5 * torch.minimum(self.wl[i], self.wr[i])).clamp(max=3.0)
+        mm = m[:, None].expand(E, M).flatten()
+        self.reset(mm, s=torch.remainder(back, L), v=torch.zeros_like(back), e=e)
+        self.prg = torch.where(mm, back, self.prg)
+        self.hold = torch.where(mm, 0.15 + 0.2 * r(self.n), self.hold)
+        self.drs_from = torch.where(mm, L, self.drs_from)
+        self.place = place
+        P = self.prg.view(E, M)
+        self.order = torch.where(m[:, None, None], (P[:, None] > P[:, :, None]).float(), self.order)
+
+    def wing(self, act):
+        """Who has the rear wing open now."""
+        x, L = self.zones[self.track], (self.len * self.ds)[self.track][:, None]
+        into = torch.remainder(self.s[:, None] - x[:, :, 1], L)
+        inside = (into < x[:, :, 2]) & (x[:, :, 2] > 0)
+        self.right = self.right & ~(inside & (act[:, 1:] < -0.05))                  # braking shuts it for that zone
+        self.open = (inside & self.right & (act[:, 1:] > 0)).any(1)
+        self.flap = self.air.drs * self.open.float()
+
+    def detect(self, before):
+        """Cars that crossed a detection point since they were at `before` (m along the lap)."""
+        x, L = self.zones[self.track], (self.len * self.ds)[self.track][:, None]
+        done = torch.remainder(self.s - before + L[:, 0] / 2, L[:, 0]) - L[:, 0] / 2
+        past = torch.remainder(self.s[:, None] - x[:, :, 0], L)
+        cross = (past < done[:, None]) & (x[:, :, 2] > 0)
+        g = self.gaps()
+        ahead = torch.where(g > 0, g, 1e6).amin(2).flatten()
+        close = (ahead < DRS_GAP * self.v) & (self.prg >= self.drs_from)
+        self.right = torch.where(cross, close[:, None], self.right)
 
     def gaps(self):
         """Metres along the track from the row car to the column car, the short way round."""
@@ -107,7 +164,7 @@ class Race(Sim):
     def wake(self):
         g, e = self.gaps(), self.e.view(self.E, self.M)
         de, a = e[:, None] - e[:, :, None], self.air
-        near = (g > 3) & (g < 150)
+        near = (g > 3) & (g < 300)
         f = lambda top, length, w: (near * top * torch.exp(-(g - 5).clamp(min=0) / length - (de / w) ** 2)).amax(2).flatten()  # noqa: E731
         self.tow, self.wash = f(a.tow, a.tow_len, 1.5), f(a.wash, a.wash_len, 2.0)
 
@@ -178,7 +235,7 @@ class Race(Sim):
         push = torch.zeros_like(self.p).index_add(0, a, -J).index_add(0, b, J)
         u = self.v[:, None] * torch.stack([torch.cos(self.h), torch.sin(self.h)], 1) + push
         moved = push.abs().sum(1) > 0
-        self.v = torch.where(moved, u.norm(dim=1).clamp(min=3.0), self.v)
+        self.v = torch.where(moved, u.norm(dim=1), self.v)
         self.h = torch.where(moved, torch.atan2(u[:, 1], u[:, 0]), self.h)
         self.p = self.p.index_add(0, a, -gap).index_add(0, b, gap)
 
@@ -197,9 +254,12 @@ class Race(Sim):
         self.apart = self.apart + self.DT
         self.wrong = (self.wrong - self.DT).clamp(min=0)
         self.wake()
+        self.wing(act.clamp(-1, 1))
+        before = self.s
         prog, off = super().step(act)
         prog, off = prog * ~self.out, off & ~self.out
         self.prg = self.prg + prog
+        self.detect(before)
         self.pushed = off & (self.wrong > 0)
         self.crash = (self.hit.view(E, M) > CRASH).any(1)
         P = self.prg.view(E, M)

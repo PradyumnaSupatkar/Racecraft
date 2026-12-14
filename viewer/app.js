@@ -4,7 +4,7 @@ import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 
 const $ = (id) => document.getElementById(id);
 const COLORS = ["#8d99a6", "#e7a21a", "#d2402b", "#2f6fd0", "#0fa36b"];
-const st = { doc: null, cars: [], sel: 0, t: 0, end: 1, play: true, rate: 1, cam: "chase", live: false, race: false, field: 2, firm: true, status: null };
+const st = { doc: null, cars: [], sel: 0, t: 0, end: 1, play: true, rate: 1, cam: "chase", live: false, race: false, field: 2, status: null };
 
 const renderer = new THREE.WebGLRenderer({ canvas: $("scene"), antialias: true });
 renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
@@ -27,20 +27,24 @@ Object.assign(sun.shadow.camera, { left: -70, right: 70, top: 70, bottom: -70, n
 scene.add(sun, sun.target);
 let world = null;
 
+// height of the road at distance d (m) along the lap, and at a map point
+const road = (d, s = st.doc) => { if (!s.z) return 0; const n = s.z.length, f = (((d % s.L) + s.L) % s.L) / s.L * n, i = Math.floor(f) % n, u = f - Math.floor(f); return s.z[i] + (s.z[(i + 1) % n] - s.z[i]) * u; };
+const climb = (d) => (road(d + 4) - road(d - 4)) / 8;
 const P = (x, y, h = 0) => new THREE.Vector3(x, h, -y);      // simulator plane -> three.js
 const std = (color, o = {}) => new THREE.MeshStandardMaterial({ color, roughness: 0.9, ...o });
 
 function rng(seed) { return () => (seed = (seed * 16807) % 2147483647) / 2147483647; }
 
-// a strip between two offsets from the centreline (metres, left positive)
-function strip(d, a, b, y, mat, color) {
+// a strip between two offsets from the centreline (metres, left positive); drop: how far below the road its outer side a lies
+function strip(d, a, b, y, mat, color, drop = 0) {
   const n = d.cx.length, pos = [], idx = [], col = [], c = new THREE.Color();
   for (let i = 0; i <= n; i++) {
     const j = i % n, nx = -Math.sin(d.psi[j]), ny = Math.cos(d.psi[j]);
-    for (let o of [a(j), b(j)]) {
+    for (const [side, reach] of [a(j), b(j)].entries()) {
+      let o = reach;
       const K = d.k[j];      // never reach past the corner's centre, or the strip folds over itself
       if (o * K > 0) o = Math.sign(o) * Math.min(Math.abs(o), 0.88 / Math.abs(K));
-      pos.push(d.cx[j] + nx * o, y, -(d.cy[j] + ny * o));
+      pos.push(d.cx[j] + nx * o, y + (d.z ? d.z[j] : 0) - (side ? 0 : typeof drop === "function" ? drop(j) : drop), -(d.cy[j] + ny * o));
     }
     if (color) { c.set(color(j)); col.push(c.r, c.g, c.b, c.r, c.g, c.b); }
     if (i < n) idx.push(2 * i, 2 * i + 1, 2 * i + 2, 2 * i + 1, 2 * i + 3, 2 * i + 2);
@@ -71,23 +75,66 @@ function grain(base, spread, rep) {
   return t;
 }
 
+// Land around the circuit: a height field that takes the height of the nearby road, a little below it, and
+// levels out far away. The verge strips along the road reach down into it.
+function land(d, box) {
+  const n = d.cx.length, T = [];
+  for (let i = 0; i < n; i += 4) T.push([d.cx[i], d.cy[i], d.z ? d.z[i] : 0]);
+  const mean = T.reduce((s, t) => s + t[2], 0) / T.length;
+  const height = (x, y) => {
+    let W = 1e-7, H = 1e-7 * mean, near = 1e9, cap = 1e9;      // cap: no road may be buried, whichever one passes here
+    for (const [a, b, z] of T) { const q = (x - a) ** 2 + (y - b) ** 2, w = 1 / (q + 150) ** 2; W += w; H += w * z; if (q < near) near = q; cap = Math.min(cap, z - 0.35 + 0.4 * Math.max(0, Math.sqrt(q) - 12)); }
+    const r = Math.sqrt(near), far = Math.min(1, Math.max(0, (r - 250) / 500));
+    return Math.min((H / W) * (1 - far) + mean * far - 0.35, cap);
+  };
+  const axis = (a, b) => { const v = [a - 6000, a - 1500, a - 700]; for (let x = a - 420; x <= b + 420; x += 14) v.push(x); return v.concat([b + 700, b + 1500, b + 6000]); };
+  const X = axis(box[0], box[1]), Y = axis(box[2], box[3]), pos = [], uv = [], idx = [];
+  Y.forEach((y) => X.forEach((x) => { pos.push(x, height(x, y), -y); uv.push(x / 13, y / 13); }));
+  for (let j = 0; j < Y.length - 1; j++) for (let i = 0; i < X.length - 1; i++) { const a = j * X.length + i, b = a + X.length; idx.push(a, a + 1, b, a + 1, b + 1, b); }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute("uv", new THREE.Float32BufferAttribute(uv, 2)); g.setIndex(idx); g.computeVertexNormals();
+  const m = new THREE.Mesh(g, new THREE.MeshStandardMaterial({ map: grain("#6f9150", 0.22, 1), roughness: 1 }));
+  m.receiveShadow = true;
+  return { mesh: m, height };
+}
+
 function buildWorld(d) {
   const g = new THREE.Group(), n = d.cx.length;
   const X0 = Math.min(...d.cx), X1 = Math.max(...d.cx), Y0 = Math.min(...d.cy), Y1 = Math.max(...d.cy);
   d.box = [X0, X1, Y0, Y1];
-  const ground = new THREE.Mesh(new THREE.PlaneGeometry(12000, 12000), new THREE.MeshStandardMaterial({ map: grain("#6f9150", 0.22, 900), roughness: 1 }));
-  ground.rotation.x = -Math.PI / 2; ground.position.set((X0 + X1) / 2, -0.12, -(Y0 + Y1) / 2); ground.receiveShadow = true;
-  g.add(ground);
+  const ground = land(d, d.box);
+  g.add(ground.mesh);
   const wl = (i) => d.wl[i], wr = (i) => -d.wr[i];
   // how sharp the corner is nearby, so kerbs and run-off appear only at corners
   const sharp = d.k.map((_, i) => { let m = 0; for (let o = -12; o <= 12; o += 3) { const v = d.k[(i + o + n) % n]; if (Math.abs(v) > Math.abs(m)) m = v; } return m; });
   const run = sharp.map((k) => Math.min(16, Math.abs(k) * 900));
   const runS = run.map((_, i) => { let s = 0; for (let o = -20; o <= 20; o += 2) s += run[(i + o + n) % n]; return s / 21; });
-  g.add(strip(d, (i) => wl(i) + 1.5 + runS[i], (i) => wr(i) - 1.5 - runS[i], -0.05, std("#8e9387")));
+  // where another part of the circuit passes close by (or underneath), the verge must not cover it
+  const tight = d.cx.map((x, i) => { for (let j = 0; j < n; j += 4) { const o = Math.abs(((i - j + n * 1.5) % n) - n / 2); if (o > 60 && (d.cx[j] - x) ** 2 + (d.cy[j] - d.cy[i]) ** 2 < 2500) return 0; } return 1; });
+  const verge = tight.map((_, i) => { let m = 1; for (let o = -10; o <= 10; o++) m = Math.min(m, tight[(i + o + n) % n]); return m; });
+  const L1 = (i) => wl(i) + 1.5 + runS[i] * verge[i], R1 = (i) => wr(i) - 1.5 - runS[i] * verge[i], grass = () => new THREE.MeshStandardMaterial({ color: "#6b8a4e", roughness: 1 });
+  g.add(strip(d, L1, R1, -0.05, std("#8e9387")));
+  // the verge narrows on the inside of tight bends, where it would fold over itself, and where roads cross
+  const width = (base, side) => { const w = d.k.map((k, i) => verge[i] * Math.min(16, k * side > 0 ? Math.max(0, 0.8 / Math.abs(k) - base(i) * side) : 16)); return w.map((_, i) => { let m = 16; for (let o = -14; o <= 14; o++) m = Math.min(m, w[(i + o + n) % n] + Math.abs(o) * 0.5); return m; }); };
+  const wL = width(L1, 1), wR = width(R1, -1);
+  g.add(strip(d, (i) => L1(i) + wL[i], L1, -0.06, grass(), null, (i) => wL[i] * 0.2), strip(d, (i) => R1(i) - wR[i], R1, -0.06, grass(), null, (i) => wR[i] * 0.2));
+  const side = () => std("#7c8177");                                       // the sides of the road, seen at a bridge
+  g.add(strip(d, (i) => L1(i) + 0.01, L1, -0.07, side(), null, 1.1), strip(d, (i) => R1(i) - 0.01, R1, -0.07, side(), null, 1.1));
   g.add(strip(d, wl, wr, 0, std("#3f4347", { roughness: 0.85 })));
   g.add(strip(d, wl, (i) => wl(i) - 0.22, 0.012, std("#f1f1ea")), strip(d, (i) => wr(i) + 0.22, wr, 0.012, std("#f1f1ea")));
   const kerb = (i) => (Math.abs(sharp[i]) > 1 / 220 ? 1.3 : 0), paint = (i) => (Math.floor(i / 2) % 2 ? "#f3f1ea" : "#c8321f");
   g.add(strip(d, (i) => wl(i) + kerb(i), wl, 0.02, std("#fff"), paint), strip(d, wr, (i) => wr(i) - kerb(i), 0.02, std("#fff"), paint));
+  // DRS zones: a green line along both edges, and a board where the wing may open
+  for (const [, a, m] of d.zones ?? []) {
+    const ds = d.L / n, inside = (i) => (((i * ds - a) % d.L) + d.L) % d.L < m, w2 = (i) => (inside(i) ? 0.3 : 0);
+    g.add(strip(d, (i) => wl(i) - 0.3, (i) => wl(i) - 0.3 - w2(i), 0.016, std("#17a34a")), strip(d, (i) => wr(i) + 0.3 + w2(i), (i) => wr(i) + 0.3, 0.016, std("#17a34a")));
+    const i = Math.floor(a / ds) % n, c = document.createElement("canvas"); c.width = 256; c.height = 128;
+    const x = c.getContext("2d"); x.fillStyle = "#128a52"; x.fillRect(0, 0, 256, 128); x.fillStyle = "#fff"; x.font = "bold 92px Segoe UI, sans-serif"; x.textAlign = "center"; x.fillText("DRS", 128, 97);
+    const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace;
+    const o = d.wr[i] + 4, b = new THREE.Mesh(new THREE.PlaneGeometry(3, 1.5), new THREE.MeshBasicMaterial({ map: t, side: THREE.DoubleSide }));
+    b.position.copy(P(d.cx[i] + Math.sin(d.psi[i]) * o, d.cy[i] - Math.cos(d.psi[i]) * o, d.z[i] + 1.9)); b.rotation.y = d.psi[i] - Math.PI / 2; g.add(b);
+    const post = new THREE.Mesh(new THREE.BoxGeometry(0.12, 2.4, 0.12), std("#20342a")); post.position.copy(b.position).setY(d.z[i] + 0.4); g.add(post);
+  }
   // start line and gantry
   const s0 = new THREE.Group();
   const w = d.wl[0] + d.wr[0];
@@ -98,7 +145,14 @@ function buildWorld(d) {
   const steel = std("#20342a", { roughness: 0.5 });
   for (const z of [-d.wl[0] - 2, d.wr[0] + 2]) { const p = new THREE.Mesh(new THREE.BoxGeometry(0.5, 7, 0.5), steel); p.position.set(0, 3.5, z); p.castShadow = true; s0.add(p); }
   const beam = new THREE.Mesh(new THREE.BoxGeometry(0.8, 1.3, w + 4.5), steel); beam.position.set(0, 7, (d.wr[0] - d.wl[0]) / 2); beam.castShadow = true; s0.add(beam);
-  s0.position.copy(P(d.cx[0], d.cy[0])); s0.rotation.y = d.psi[0];
+  // five start lights under the beam, and the places on the grid (two columns, 8 m apart)
+  d.lamps = [-2, -1, 0, 1, 2].map((k) => { const b = new THREE.Mesh(new THREE.SphereGeometry(0.3, 14, 10), new THREE.MeshStandardMaterial({ color: "#2a0d0b", emissive: "#ff1a0a", emissiveIntensity: 0 })); b.position.set(-0.5, 5.9, (d.wr[0] - d.wl[0]) / 2 + k * 0.95); s0.add(b); return b; });
+  s0.position.copy(P(d.cx[0], d.cy[0], d.z ? d.z[0] : 0)); s0.rotation.order = "YZX"; s0.rotation.y = d.psi[0];
+  if (d.zones) for (let k = 0; k < 10; k++) {
+    const back = 8 * (k + 1) - 0.2, i = (n - Math.round(back / (d.L / n))) % n, e = (k % 2 ? -1 : 1) * Math.min(3, 0.5 * Math.min(d.wl[i], d.wr[i])), white = std("#f1f1ea"), slot = new THREE.Group();
+    for (const [x, z, a, b] of [[0, 0, 0.16, 2.6], [-0.7, 1.22, 1.5, 0.16], [-0.7, -1.22, 1.5, 0.16]]) { const q = new THREE.Mesh(new THREE.PlaneGeometry(a, b), white); q.rotation.x = -Math.PI / 2; q.position.set(x, 0.022, z); slot.add(q); }
+    slot.position.copy(P(d.cx[i] - Math.sin(d.psi[i]) * e, d.cy[i] + Math.cos(d.psi[i]) * e, d.z[i])); slot.rotation.order = "YZX"; slot.rotation.y = d.psi[i]; slot.rotation.z = Math.atan(climb(i * d.L / n)); g.add(slot);
+  }
   g.add(s0);
   // trees, kept clear of every part of the track
   const cell = 40, near = new Set();
@@ -107,15 +161,15 @@ function buildWorld(d) {
   for (let tries = 0; spots.length < 2600 && tries < 30000; tries++) {
     const i = Math.floor(r() * n), side = r() < 0.5 ? 1 : -1, off = 45 + 260 * r() ** 1.8;
     const x = d.cx[i] - Math.sin(d.psi[i]) * off * side + (r() - 0.5) * 30, y = d.cy[i] + Math.cos(d.psi[i]) * off * side + (r() - 0.5) * 30;
-    if (!near.has(`${Math.floor(x / cell)},${Math.floor(y / cell)}`)) spots.push([x, y, 0.7 + r() * 0.9, r()]);
+    if (!near.has(`${Math.floor(x / cell)},${Math.floor(y / cell)}`)) spots.push([x, y, 0.7 + r() * 0.9, r(), ground.height(x, y)]);
   }
   const crown = new THREE.InstancedMesh(new THREE.IcosahedronGeometry(3.6, 1), new THREE.MeshStandardMaterial({ roughness: 1, flatShading: true }), spots.length);
   const trunk = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.35, 0.5, 4, 5), std("#5b4632"), spots.length);
   const o = new THREE.Object3D(), c = new THREE.Color();
-  spots.forEach(([x, y, s, h], i) => {
-    o.position.copy(P(x, y, 5.6 * s)); o.scale.set(s, s * (1.1 + h * 0.5), s); o.rotation.y = h * 6; o.updateMatrix(); crown.setMatrixAt(i, o.matrix);
+  spots.forEach(([x, y, s, h, z], i) => {
+    o.position.copy(P(x, y, z + 5.6 * s)); o.scale.set(s, s * (1.1 + h * 0.5), s); o.rotation.y = h * 6; o.updateMatrix(); crown.setMatrixAt(i, o.matrix);
     crown.setColorAt(i, c.setHSL(0.25 + h * 0.07, 0.34, 0.24 + h * 0.1));
-    o.position.y = 2 * s; o.updateMatrix(); trunk.setMatrixAt(i, o.matrix);
+    o.position.y = z + 2 * s; o.updateMatrix(); trunk.setMatrixAt(i, o.matrix);
   });
   g.add(crown, trunk);
   return g;
@@ -137,7 +191,8 @@ function buildCar(color) {
   for (const z of [-0.58, 0.58]) { const p = add(box(1.9, 0.42, 0.5), paint, -0.75, 0.36, z); p.rotation.z = 0.05; add(box(0.06, 0.3, 0.42), carbon, 0.22, 0.4, z); }
   add(box(0.5, 0.05, 1.95), paint, 2.55, 0.16, 0); add(box(0.28, 0.04, 1.9), carbon, 2.35, 0.27, 0);
   for (const z of [-0.97, 0.97]) { add(box(0.62, 0.3, 0.04), paint, 2.5, 0.26, z); }
-  add(box(0.42, 0.05, 1.1), paint, -2.5, 0.98, 0); add(box(0.25, 0.04, 1.1), carbon, -2.65, 0.82, 0);
+  const flap = new THREE.Group(); flap.position.set(-2.72, 1.0, 0); body.add(flap);          // turns flat when DRS is open
+  const blade = add(box(0.42, 0.04, 1.08), paint, 0.2, 0, 0, flap); add(box(0.25, 0.04, 1.1), carbon, -2.5, 0.8, 0);
   for (const z of [-0.56, 0.56]) add(box(0.62, 0.62, 0.04), carbon, -2.52, 0.72, z);
   const helmet = add(new THREE.SphereGeometry(0.15, 16, 12), std("#f2efe4", { roughness: 0.3 }), 0.28, 0.78, 0);
   const halo = add(new THREE.TorusGeometry(0.32, 0.035, 8, 20, Math.PI), carbon, 0.3, 0.84, 0); halo.rotation.set(Math.PI / 2, 0, -Math.PI / 2);
@@ -153,7 +208,8 @@ function buildCar(color) {
     const arm = add(box(0.06, 0.04, 0.7), carbon, x, 0.4, z * 0.5);
     wheels.push({ hub, spin, front: x > 0 });
   }
-  return { car, body, wheels, lamp, helmet };
+  car.rotation.order = "YZX";
+  return { car, body, wheels, lamp, helmet, flap };
 }
 
 const TRAIL = 90;
@@ -174,19 +230,19 @@ scene.add(trail);
 function at(c, t) {
   const dt = st.doc.dt, last = c.x.length - 1, f = Math.min(Math.max(t, 0) / dt, last), i = Math.min(Math.floor(f), last - 1), u = f - i;
   const mix = (a) => a[i] + (a[i + 1] - a[i]) * u;
-  const s = { x: mix(c.x), y: mix(c.y), h: mix(c.h), v: mix(c.v), a: c.a[Math.min(i + 1, last)], q: mix(c.q), d: mix(c.d), off: false };
+  const s = { x: mix(c.x), y: mix(c.y), h: mix(c.h), v: mix(c.v), a: c.a[Math.min(i + 1, last)], q: mix(c.q), d: mix(c.d), w: c.w ? c.w[i] : 0, off: false };
   const over = t - last * dt;
   if (over > 0 && c.off) {
     const T = 1.8, k = Math.min(over, T), go = Math.min(s.v, 45) * (k - k * k / (2 * T));
     s.x += Math.cos(s.h) * go; s.y += Math.sin(s.h) * go; s.h += 2.4 * (1 - (1 - k / T) ** 2) * (c.q[last] >= 0 ? 1 : -1);
-    s.v = Math.min(s.v, 45) * (1 - k / T); s.a = 0; s.q = 0; s.off = true;
+    s.v = Math.min(s.v, 45) * (1 - k / T); s.a = 0; s.q = 0; s.w = 0; s.off = true;
   }
   return s;
 }
 
 const getJson = async (path) => { const r = await fetch(`data/${path}`, { cache: "no-store" }); if (!r.ok) throw new Error(`${path}: ${r.status}`); return r.json(); };
 const tint = (i, n) => (st.race ? ["#2f6fd0", "#e0701a", "#0fa36b", "#c42f5c", "#e3b51c", "#7a5cc9"][i] : COLORS[COLORS.length - n + i]);      // the newest driver is always green
-const raceDir = () => (st.field > 2 ? `race${st.field}` : "race") + (st.firm ? "_firm" : "");
+const raceDir = () => (st.field > 2 ? `grid${st.field}` : "duel");
 const lapOf = (c) => (st.live ? c.cross[0] : c.cross.length > 1 ? c.cross[1] - c.cross[0] : undefined);
 const doneAt = (c) => (st.live ? c.cross[0] : c.cross[1]);
 
@@ -239,13 +295,13 @@ async function load(name) {
   $("loading").classList.remove("gone");
   const d = await getJson(`${name}.json`), race = st.race ? await getJson(`${raceDir()}/${name}.json`) : null, cars = race ? race.cars : st.live ? await liveCars(name) : d.cars;
   if (world) { scene.remove(world); world.traverse((o) => { o.geometry?.dispose(); if (o.material) { o.material.map?.dispose(); o.material.dispose(); } }); }
-  st.doc = d;
+  st.doc = d; st.lights = race?.lights ?? 0; st.laps = race?.laps ?? 0;
   world = buildWorld(d); scene.add(world);
   setCars(cars);
   $("note").textContent = d.held_out
     ? "This circuit was kept out of training: the driver has never seen it."
     : "The same driver at five points of its training. Nobody showed it how to drive.";
-  if (race?.field) $("note").textContent = `Six equal drivers in cars up to 3% better or worse. ${race.passes} overtakes in ${Math.round(st.end - 1)} seconds${race.out ? `, ${race.out} out` : ""}. Picked as the liveliest of ${race.starts} starts here.`;
+  if (race?.field) $("note").textContent = `${race.laps} laps from the grid, equal drivers in cars up to 3% better or worse. ${race.passes} overtakes${race.out ? `, ${race.out} out` : ""}. Picked as the liveliest of ${race.starts} races here.`;
   else if (race) $("note").textContent = `${race.passed_at ? `The chasing car gets past after ${Math.round(race.passed_at)} seconds.` : "No pass in this one."} From ${race.starts} starts here, it got past in ${race.passes}.`;
   showStatus();
   drawMap();
@@ -260,26 +316,37 @@ function drawMap() {
   st.doc.cx.forEach((v, i) => x.lineTo(...mapXY(v, st.doc.cy[i]))); x.closePath(); x.stroke();
 }
 
+function drawHill(states) {
+  const c = $("hill"), z = st.doc.z, x = c.getContext("2d"), n = z?.length, W = c.width, H = c.height;
+  c.hidden = $("hilltext").hidden = !z; if (!z) return;
+  const lo = Math.min(...z), hi = Math.max(...z), top = Math.max(hi - lo, 25), at = (d) => H - 10 - ((road(d) - lo) / top) * (H - 26);
+  if (st.hillOf !== st.doc) { st.hillOf = st.doc; $("hilltext").textContent = `Height over the lap: ${Math.round(hi - lo)} m from lowest to highest`; }
+  x.clearRect(0, 0, W, H); x.beginPath(); x.moveTo(0, H);
+  for (let i = 0; i <= W; i += 2) x.lineTo(i, at((i / W) * st.doc.L));
+  x.lineTo(W, H); x.closePath(); x.fillStyle = "rgba(20,33,27,.22)"; x.fill();
+  states.forEach((s, i) => { if (s.off && i !== st.sel) return; const u = ((s.d % st.doc.L) + st.doc.L) % st.doc.L; x.beginPath(); x.arc((u / st.doc.L) * W, at(u), i === st.sel ? 9 : 5, 0, 7); x.fillStyle = st.cars[i].color; x.fill(); x.lineWidth = 2; x.strokeStyle = "#f4f6f0"; x.stroke(); });
+}
+
 const look = new THREE.Vector3(), eye = new THREE.Vector3();
 let spot = -1;
 function moveCamera(s, dt) {
-  const p = P(s.x, s.y), f = new THREE.Vector3(Math.cos(s.h), 0, -Math.sin(s.h));
+  const p = P(s.x, s.y, road(s.d)), f = new THREE.Vector3(Math.cos(s.h), 0, -Math.sin(s.h));
   const ease = (r) => (st.snap ? 1 : 1 - Math.exp(-r * dt));
   orbit.enabled = st.cam === "free";
   let fov = 50;
   if (st.cam === "free") { if (st.snap) { camera.position.copy(p).add(new THREE.Vector3(-60, 45, 60)); } const mv = p.clone().sub(orbit.target); orbit.target.copy(p); camera.position.add(mv); orbit.update(); }
   else if (st.cam === "chase") {
-    eye.lerp(p.clone().addScaledVector(f, -8.6).setY(2.9), ease(9)); look.lerp(p.clone().addScaledVector(f, 7).setY(0.9), ease(14));
+    eye.lerp(p.clone().addScaledVector(f, -8.6).setY(road(s.d - 8.6) + 2.9), ease(9)); look.lerp(p.clone().addScaledVector(f, 7).setY(road(s.d + 7) + 0.9), ease(14));
     fov = 52 + s.v * 0.16;
   } else if (st.cam === "onboard") {
-    eye.copy(p).addScaledVector(f, 0.1).setY(1.12); look.copy(p).addScaledVector(f, 18).setY(0.7); fov = 68;
+    eye.copy(p).addScaledVector(f, 0.1).setY(p.y + 1.12); look.copy(p).addScaledVector(f, 18).setY(p.y + 0.7 + 18 * climb(s.d)); fov = 68;
   } else if (st.cam === "heli") {
     eye.lerp(p.clone().add(new THREE.Vector3(-70, 95, 75)), ease(2.2)); look.lerp(p, ease(5)); fov = 42;
   } else {
     const d = st.doc, L = d.L, step = 240, k = Math.floor((((s.d % L) + L) % L) / step);
     if (k !== spot || st.snap) { spot = k; const i = Math.floor(Math.min(k * step + step * 0.6, L - 5) / L * d.cx.length), side = d.k[i] > 0 ? -1 : 1, o = (side > 0 ? d.wl[i] : d.wr[i]) + 9;
-      eye.copy(P(d.cx[i] - Math.sin(d.psi[i]) * o * side, d.cy[i] + Math.cos(d.psi[i]) * o * side, 3.2)); }
-    look.copy(p).setY(0.6); fov = Math.min(60, Math.max(9, 900 / Math.max(eye.distanceTo(p), 1)));
+      eye.copy(P(d.cx[i] - Math.sin(d.psi[i]) * o * side, d.cy[i] + Math.cos(d.psi[i]) * o * side, (d.z ? d.z[i] : 0) + 3.2)); }
+    look.copy(p).setY(p.y + 0.6); fov = Math.min(60, Math.max(9, 900 / Math.max(eye.distanceTo(p), 1)));
   }
   if (st.cam !== "free") { camera.position.copy(eye); camera.lookAt(look); }
   camera.fov += (fov - camera.fov) * (st.snap || st.cam === "side" ? 1 : ease(5)); camera.updateProjectionMatrix();
@@ -291,7 +358,7 @@ function drawTrail(c) {
   const p = trail.geometry.attributes.position, k = trail.geometry.attributes.color, dt = 0.06, col = new THREE.Color();
   for (let i = 0; i < TRAIL; i++) {
     const s = at(c, Math.max(0, Math.min(st.t, (c.x.length - 1) * st.doc.dt) - i * dt)), w = 0.28, nx = -Math.sin(s.h) * w, ny = Math.cos(s.h) * w;
-    p.setXYZ(2 * i, s.x + nx, 0.03, -(s.y + ny)); p.setXYZ(2 * i + 1, s.x - nx, 0.03, -(s.y - ny));
+    const z = road(s.d) + 0.03; p.setXYZ(2 * i, s.x + nx, z, -(s.y + ny)); p.setXYZ(2 * i + 1, s.x - nx, z, -(s.y - ny));
     col.set(s.a > 0.05 ? "#1fbf74" : "#ee4a30"); k.setXYZ(2 * i, col.r, col.g, col.b); k.setXYZ(2 * i + 1, col.r, col.g, col.b);
   }
   p.needsUpdate = k.needsUpdate = true;
@@ -308,7 +375,8 @@ function draw(dt) {
   const states = st.cars.map((c) => at(c, st.t));
   st.cars.forEach((c, i) => {
     const s = states[i], m = c.m;
-    m.car.position.copy(P(s.x, s.y)); m.car.rotation.y = s.h;
+    m.car.position.copy(P(s.x, s.y, road(s.d))); m.car.rotation.y = s.h; m.car.rotation.z = Math.atan(climb(s.d));
+    m.flapAt = (m.flapAt ?? 0) + ((s.w ? 1 : 0) - (m.flapAt ?? 0)) * Math.min(1, dt * st.rate * 12 || 1); m.flap.rotation.z = -0.62 * (1 - m.flapAt);
     m.body.rotation.x = s.q * 0.025; m.body.rotation.z = -s.a * 0.012;
     m.lamp.material.emissiveIntensity = s.a < -0.1 ? 3 : 0;
     m.wheels.forEach((w) => { w.spin.rotation.z = -(s.d / 0.36) % 6.283; if (w.front) w.hub.rotation.y = s.q * Math.min(0.35, 9 / Math.max(s.v, 12)); });
@@ -325,6 +393,7 @@ function draw(dt) {
     if (st.race) {
       const c = st.cars[i], s = states[i], gone = c.off && st.t > (c.x.length - 1) * st.doc.dt;
       const place = gone ? states.length : 1 + states.filter((o, j) => j !== i && !o.off && o.d > s.d).length;
+      b.classList.toggle("drs", !!s.w && !gone);
       const pace = c.pace === undefined ? "" : `, car ${c.pace >= 0 ? "+" : ""}${c.pace.toFixed(1)}%`;
       b.classList.toggle("on", i === st.sel); b.classList.toggle("out", gone);
       b.querySelector("output").textContent = gone ? "Out" : place === 1 ? "1st" : `+${((front - s.d) / Math.max(speed, 10)).toFixed(2)} s`;
@@ -343,7 +412,11 @@ function draw(dt) {
   const x = $("map").getContext("2d"); x.clearRect(0, 0, 360, 300); x.drawImage(mapBase, 0, 0);
   states.forEach((s, i) => { const [a, b] = mapXY(s.x, s.y); x.fillStyle = st.cars[i].color; x.strokeStyle = "#f4f6f0"; x.lineWidth = 3; x.beginPath(); x.arc(a, b, i === st.sel ? 11 : 7, 0, 7); x.fill(); x.stroke(); });
   if (document.activeElement !== $("scrub") || st.play) $("scrub").value = (st.t / st.end) * 1000;
-  $("clock").textContent = `${st.t.toFixed(1)} s`;
+  const go = st.lights ?? 0, lit = go && st.t < go ? Math.min(5, Math.floor(st.t / go * 6)) : 0;
+  $("lights").hidden = !(go && st.t < go + 1.2); [...$("lights").children].forEach((l, i) => l.classList.toggle("on", i < lit));
+  st.doc.lamps?.forEach((l, i) => (l.material.emissiveIntensity = i < lit ? 4 : 0));
+  $("clock").textContent = st.laps ? `Lap ${Math.min(st.laps, Math.max(1, Math.floor(front / st.doc.L) + 1))}/${st.laps}` : `${st.t.toFixed(1)} s`;
+  drawHill(states);
 }
 
 function size() { renderer.setSize(innerWidth, innerHeight, false); camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix(); }
@@ -359,8 +432,7 @@ async function mode(kind, want) {
   st.live = live; st.race = kind === "race";
   const races = st.race ? await getJson(`${raceDir()}/index.json`).catch(() => null) : null;
   if (st.race && !races) st.race = false;
-  $("field").hidden = $("style").hidden = !st.race;
-  [...$("style").children].forEach((b) => b.classList.toggle("on", (b.dataset.v === "firm") === st.firm));
+  $("field").hidden = !st.race;
   [...$("field").children].forEach((b) => b.classList.toggle("on", +b.dataset.v === st.field));
   if (live) { try { st.status = await getJson("live/status.json"); } catch { st.status = null; } }
   if (live && !st.status) { st.live = false; $("loading").classList.add("gone"); }
@@ -375,10 +447,8 @@ async function mode(kind, want) {
 }
 $("track").onchange = (e) => load(e.target.value);
 $("field").onclick = (e) => { const b = e.target.closest("button"); if (b) { st.field = +b.dataset.v; mode("race", $("track").value); } };
-$("style").onclick = (e) => { const b = e.target.closest("button"); if (b) { st.firm = b.dataset.v === "firm"; mode("race", $("track").value); } };
 $("mode").onclick = (e) => { const b = e.target.closest("button"); if (b) mode(b.dataset.v, $("track").value); };
 if (q.get("race") === "6") st.field = 6;
-st.firm = !q.has("soft");
 await mode(q.has("live") ? "live" : q.has("race") ? "race" : "replay", q.get("track") ?? (q.has("live") ? "" : "Monza"));
 Object.assign(st, { draw, load, setCars, mode });
 window.racecraft = st;

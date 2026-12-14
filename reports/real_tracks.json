@@ -1,0 +1,358 @@
+{
+ "Austin": {
+  "session": 9884,
+  "year": 2025,
+  "laps": 6,
+  "height_m": 29.7,
+  "steepest_up_%": 12.7,
+  "steepest_down_%": -11.3,
+  "drs_zones_m": [
+   [
+    2984,
+    3674
+   ],
+   [
+    5473,
+    566
+   ]
+  ],
+  "typical_distance_to_map_m": 2.4,
+  "share_over_12m_off_map": 0.0,
+  "top_speed_kmh": 324
+ },
+ "Budapest": {
+  "session": 9924,
+  "year": 2025,
+  "laps": 6,
+  "height_m": 34.7,
+  "steepest_up_%": 5.9,
+  "steepest_down_%": -7.3,
+  "drs_zones_m": [
+   [
+    724,
+    1040
+   ],
+   [
+    4252,
+    528
+   ]
+  ],
+  "typical_distance_to_map_m": 1.9,
+  "share_over_12m_off_map": 0.0,
+  "top_speed_kmh": 319
+ },
+ "Catalunya": {
+  "session": 9967,
+  "year": 2025,
+  "laps": 6,
+  "height_m": 29.6,
+  "steepest_up_%": 6.3,
+  "steepest_down_%": -6.0,
+  "drs_zones_m": [
+   [
+    3022,
+    3392
+   ],
+   [
+    4591,
+    746
+   ]
+  ],
+  "typical_distance_to_map_m": 2.0,
+  "share_over_12m_off_map": 0.059,
+  "top_speed_kmh": 327
+ },
+ "Melbourne": {
+  "session": 9689,
+  "year": 2025,
+  "laps": 6,
+  "height_m": 2.4,
+  "steepest_up_%": 0.8,
+  "steepest_down_%": -0.8,
+  "drs_zones_m": [
+   [
+    594,
+    986
+   ],
+   [
+    2608,
+    3298
+   ],
+   [
+    3610,
+    4098
+   ],
+   [
+    4924,
+    296
+   ]
+  ],
+  "typical_distance_to_map_m": 2.8,
+  "share_over_12m_off_map": 0.056,
+  "top_speed_kmh": 331
+ },
+ "MexicoCity": {
+  "session": 9873,
+  "year": 2025,
+  "laps": 6,
+  "height_m": 2.6,
+  "steepest_up_%": 0.7,
+  "steepest_down_%": -0.9,
+  "drs_zones_m": [
+   [
+    1264,
+    1720
+   ],
+   [
+    2956,
+    3330
+   ],
+   [
+    4250,
+    864
+   ]
+  ],
+  "typical_distance_to_map_m": 2.7,
+  "share_over_12m_off_map": 0.0,
+  "top_speed_kmh": 351
+ },
+ "Montreal": {
+  "session": 9959,
+  "year": 2025,
+  "laps": 6,
+  "height_m": 5.1,
+  "steepest_up_%": 3.5,
+  "steepest_down_%": -3.5,
+  "drs_zones_m": [
+   [
+    1472,
+    1928
+   ],
+   [
+    3050,
+    3812
+   ],
+   [
+    4040,
+    166
+   ]
+  ],
+  "typical_distance_to_map_m": 1.9,
+  "share_over_12m_off_map": 0.0,
+  "top_speed_kmh": 332
+ },
+ "Monza": {
+  "session": 9908,
+  "year": 2025,
+  "laps": 6,
+  "height_m": 12.4,
+  "steepest_up_%": 1.7,
+  "steepest_down_%": -2.4,
+  "drs_zones_m": [
+   [
+    32,
+    806
+   ],
+   [
+    3092,
+    3862
+   ]
+  ],
+  "typical_distance_to_map_m": 2.0,
+  "share_over_12m_off_map": 0.0,
+  "top_speed_kmh": 347
+ },
+ "Sakhir": {
+  "session": 10010,
+  "year": 2025,
+  "laps": 6,
+  "height_m": 16.4,
+  "steepest_up_%": 3.6,
+  "steepest_down_%": -5.4,
+  "drs_zones_m": [
+   [
+    1022,
+    1442
+   ],
+   [
+    2820,
+    3366
+   ],
+   [
+    5309,
+    626
+   ]
+  ],
+  "typical_distance_to_map_m": 2.3,
+  "share_over_12m_off_map": 0.002,
+  "top_speed_kmh": 319
+ },
+ "SaoPaulo": {
+  "session": 9865,
+  "year": 2025,
+  "laps": 6,
+  "height_m": 42.7,
+  "steepest_up_%": 10.0,
+  "steepest_down_%": -12.2,
+  "drs_zones_m": [
+   [
+    822,
+    1308
+   ],
+   [
+    3821,
+    232
+   ]
+  ],
+  "typical_distance_to_map_m": 2.6,
+  "share_over_12m_off_map": 0.0,
+  "top_speed_kmh": 335
+ },
+ "Shanghai": {
+  "session": 9994,
+  "year": 2025,
+  "laps": 6,
+  "height_m": 6.9,
+  "steepest_up_%": 3.2,
+  "steepest_down_%": -6.0,
+  "drs_zones_m": [
+   [
+    3976,
+    4670
+   ],
+   [
+    5292,
+    488
+   ]
+  ],
+  "typical_distance_to_map_m": 3.1,
+  "share_over_12m_off_map": 0.017,
+  "top_speed_kmh": 333
+ },
+ "Silverstone": {
+  "session": 9943,
+  "year": 2025,
+  "laps": 6,
+  "height_m": 11.2,
+  "steepest_up_%": 1.9,
+  "steepest_down_%": -3.5,
+  "drs_zones_m": [
+   [
+    1306,
+    1874
+   ],
+   [
+    4198,
+    4949
+   ]
+  ],
+  "typical_distance_to_map_m": 3.1,
+  "share_over_12m_off_map": 0.0,
+  "top_speed_kmh": 322
+ },
+ "Spa": {
+  "session": 9935,
+  "year": 2025,
+  "laps": 6,
+  "height_m": 102.1,
+  "steepest_up_%": 14.0,
+  "steepest_down_%": -8.2,
+  "drs_zones_m": [
+   [
+    1638,
+    2332
+   ],
+   [
+    6887,
+    292
+   ]
+  ],
+  "typical_distance_to_map_m": 2.0,
+  "share_over_12m_off_map": 0.0,
+  "top_speed_kmh": 339
+ },
+ "Spielberg": {
+  "session": 9951,
+  "year": 2025,
+  "laps": 6,
+  "height_m": 63.3,
+  "steepest_up_%": 11.7,
+  "steepest_down_%": -8.8,
+  "drs_zones_m": [
+   [
+    578,
+    1276
+   ],
+   [
+    1520,
+    2094
+   ],
+   [
+    4126,
+    370
+   ]
+  ],
+  "typical_distance_to_map_m": 2.3,
+  "share_over_12m_off_map": 0.0,
+  "top_speed_kmh": 324
+ },
+ "Suzuka": {
+  "session": 10002,
+  "year": 2025,
+  "laps": 6,
+  "height_m": 40.1,
+  "steepest_up_%": 7.0,
+  "steepest_down_%": -7.6,
+  "drs_zones_m": [
+   [
+    5715,
+    642
+   ]
+  ],
+  "typical_distance_to_map_m": 1.1,
+  "share_over_12m_off_map": 0.0,
+  "top_speed_kmh": 324
+ },
+ "YasMarina": {
+  "session": 9835,
+  "year": 2025,
+  "laps": 6,
+  "height_m": 10.9,
+  "steepest_up_%": 4.4,
+  "steepest_down_%": -3.6,
+  "drs_zones_m": [
+   [
+    1888,
+    2664
+   ],
+   [
+    3022,
+    3702
+   ]
+  ],
+  "typical_distance_to_map_m": 3.5,
+  "share_over_12m_off_map": 0.077,
+  "top_speed_kmh": 329
+ },
+ "Zandvoort": {
+  "session": 9916,
+  "year": 2025,
+  "laps": 6,
+  "height_m": 8.6,
+  "steepest_up_%": 6.3,
+  "steepest_down_%": -5.3,
+  "drs_zones_m": [
+   [
+    2717,
+    3109
+   ],
+   [
+    3717,
+    288
+   ]
+  ],
+  "typical_distance_to_map_m": 2.2,
+  "share_over_12m_off_map": 0.016,
+  "top_speed_kmh": 328
+ }
+}
