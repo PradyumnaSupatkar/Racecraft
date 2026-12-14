@@ -1,0 +1,13 @@
+{
+ "win": 0.66,
+ "win_from_behind": 0.296,
+ "win_from_ahead": 0.989,
+ "got_past": 0.283,
+ "was_passed": 0.015,
+ "fault": 0.012,
+ "rival_fault": 0.013,
+ "off": 0.0,
+ "shoved_rival": 0.0,
+ "crash": 0.002,
+ "finished": 0.996
+}

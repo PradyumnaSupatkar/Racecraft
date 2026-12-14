@@ -80,7 +80,7 @@ def group(cars=6, per=10, firm=True):
                   open(f"reports/grid{cars}.json", "w"))
     folder = f"grid{cars}" + ("" if firm else "_soft")
     os.makedirs(os.path.join(OUT, folder), exist_ok=True)
-    gone, pace, index = sim.out.view(-1, cars).cpu().numpy(), sim.pace.mean(1).view(-1, cars).cpu().numpy(), []
+    gone, pace, index = (sim.out & sim.finish.isnan()).view(-1, cars).cpu().numpy(), sim.pace.mean(1).view(-1, cars).cpu().numpy(), []
     for j, n in enumerate(names):
         mine = range(j, per * len(names), len(names))
         count = {r: sum(e["race"] == r for e in events) for r in mine}

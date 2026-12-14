@@ -114,11 +114,55 @@ towards the cars behind it. On the same 130 six-car starts that gives 0.8 overta
 - A fixed turn order for planning skewed the races: with equal cars one was passed twice as often as the
   other. The order is now drawn at random for each race. On the same starts the 33% above read 45% before.
 
-**Limits.** The slipstream and dirty air strengths are assumptions, not measurements. The planner knows what
+**Limits.** Dirty air is an assumption, not a measurement. The planner knows what
 the other car is currently doing, which a real driver has to guess. Settings were tuned on these 13 circuits;
 Silverstone, Sao Paulo and Suzuka have not been raced. The races in the viewer are picked highlights.
 
 Numbers: `reports/duels.json`, `reports/field.json`, `reports/defend.json`.
+
+## Stage 3: hills, DRS and races from the grid
+
+**Measured on real cars** (`real_tracks.py`, `real_air.py`, `fit_air.py`, from OpenF1 position and speed data).
+No overtakes were looked at for this, and the values were fixed before any will be.
+- **Height** of all 16 circuits (Spa: 102 m from lowest to highest) and the **DRS zones**. In the simulator gravity
+  pulls along slopes, dips add grip and crests take it away. The detection points are a rule of thumb: 50 m
+  before the last corner that leads onto the straight.
+- **Slipstream and DRS**: how much faster a car is at the end of a straight than usual, from about 8,000
+  straights in four 2024 races.
+
+| Gap to the car ahead | Real gain, no DRS | Simulator | Real gain, DRS open | Simulator |
+|---|---|---|---|---|
+| 0.2-0.5 s | +4 km/h | +5 | +20 km/h | +18 |
+| 0.8-1.1 s | +3 km/h | +3 | +15 km/h | +16 |
+| 2-3 s | +1 km/h | +1 | - | - |
+
+The first version had guessed +11 km/h right behind another car and almost nothing beyond 1.5 s.
+
+**The driver was trained further** on hilly circuits, with standing starts and cars with more or less grip. Without
+that, every car left the road where it falls away at Austin, Catalunya, Shanghai or Spielberg. A first try drove too
+close to the edge (88% of cars finished three laps); training with a 40 cm margin gives 99.5%. It passes the same
+test on the three unseen circuits (3 of 3 clean laps, `reports/test_solo5.txt`).
+
+**Rules added:** DRS for a car within a second at the detection point, not on the first lap; a standing start from a
+two-column grid in random order; no brake testing. The last one fixed most of the heavy crashes in packs: cars
+in front had been braking on the straight with another car 10 m behind.
+
+**Races:** 130 races of six equal drivers, cars up to 3% better or worse, three laps from the grid.
+
+| Per race | |
+|---|---|
+| Overtakes | 4.0 (3.1 on the first lap, 0.9 in the next two) |
+| At-fault touches | 1.8 |
+| Cars in a heavy crash | 0.06 |
+| Cars that finish | 91% |
+
+After the first lap the most overtakes are at Austin, Sakhir and Montreal (22, 19 and 18 in ten races each) and the fewest at
+Zandvoort, Budapest (none) and Catalunya (2). That is ten races per circuit, so small differences mean little.
+A two-car check (520 one-minute races): a 5% better car gets past a firm rival in 28% of them, against 7% before DRS.
+
+**Known weak spot:** Monza's first chicane. Cars ran off in every one of the ten races there.
+
+Numbers: `reports/grid6.json`, `reports/duel_firm_drs.json`, `reports/real_tracks.json`, `reports/real_air.json`.
 
 ## Run it
 
@@ -128,10 +172,14 @@ python test_sim.py               # simulator checks
 python train.py --iters 2500 --out checkpoints/solo3
 python test_solo.py --run solo3
 python export.py --ckpt checkpoints/solo3 --stages iter10 iter30 iter60 iter250 best
-python test_race.py              # contact, fault and slipstream checks
+python real_tracks.py            # heights and DRS zones from OpenF1 (a few minutes, polite delays)
+python real_air.py               # real slipstream and DRS gains; then python fit_air.py
+python train.py --start checkpoints/solo3/best.pt --race --lr 2e-4 --iters 1200 --out checkpoints/solo4   # ours was stopped at 950
+python train.py --start checkpoints/solo4/last.pt --race --edge 0.4 --off 15 --lr 2e-4 --iters 1000 --out checkpoints/solo5
+python test_race.py              # contact, fault, slipstream, DRS, grid and hill checks
 python planner.py                # two-car races, with statistics
 python defend.py                 # does the car in front defend?
-python export_race.py            # two-car races for the viewer; add 6 for six cars, soft for soft leaders
+python export_race.py            # duels for the viewer; add 6 for six cars from the grid (over an hour, carries on after a crash)
 python -m http.server 8793 --directory viewer
 ```
 

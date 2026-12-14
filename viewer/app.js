@@ -396,7 +396,7 @@ function draw(dt) {
       b.classList.toggle("drs", !!s.w && !gone);
       const pace = c.pace === undefined ? "" : `, car ${c.pace >= 0 ? "+" : ""}${c.pace.toFixed(1)}%`;
       b.classList.toggle("on", i === st.sel); b.classList.toggle("out", gone);
-      b.querySelector("output").textContent = gone ? "Out" : place === 1 ? "1st" : `+${((front - s.d) / Math.max(speed, 10)).toFixed(2)} s`;
+      b.querySelector("output").textContent = gone ? "Out" : st.t < (st.lights ?? 0) ? `P${place}` : place === 1 ? "1st" : `+${((front - s.d) / Math.max(speed, 10)).toFixed(2)} s`;
       b.querySelector("small").textContent = (gone ? "out of the race" : place === 1 ? "leading" : `${(front - s.d).toFixed(0)} m behind`) + pace;
       b.style.order = gone ? 9 : place;
       return;
