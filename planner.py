@@ -26,7 +26,7 @@ OPTIONS = [("all", 9, 1, 0), ("all", 9, 0, 0.5), ("all", 9, -0.5, 0.6), ("all", 
            ("behind+", 9, 1, 0), ("behind-", 9, 1, 0), ("ahead+", 9, 0, 0.4), ("ahead-", 9, 0, 0.4)]
 
 
-def load_solo(path="checkpoints/solo3/best.pt", device="cuda"):
+def load_solo(path="checkpoints/solo5/last.pt", device="cuda"):
     return load_policy(path, device)
 
 

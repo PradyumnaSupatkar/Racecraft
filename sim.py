@@ -77,6 +77,7 @@ LOOK = [0, 8, 16, 25, 35, 45, 57, 70, 85, 100, 120, 140, 165, 190, 220, 250, 290
 class Sim:
     DT, SUB = 0.1, 4
     HILLS = True
+    EDGE = 0.0                     # m inside the edge where the track counts as left already (training)
     OBS = 7 + 6 * len(LOOK)
     ACT = 2                        # steering, throttle(+)/brake(-)
 
@@ -191,5 +192,5 @@ class Sim:
         L = self.len[self.track] * ds
         self.s = torch.remainder(sn + along, L)
         self.last = act
-        off = (self.e > self.wl[i]) | (self.e < -self.wr[i])
+        off = (self.e > self.wl[i] - self.EDGE) | (self.e < self.EDGE - self.wr[i])
         return prog, off

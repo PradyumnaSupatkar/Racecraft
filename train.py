@@ -86,7 +86,8 @@ def main():
     ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--resume", action="store_true", help="carry on from <out>/state.pt if it exists")
     ap.add_argument("--start", help="begin from this saved driver instead of from nothing")
-    ap.add_argument("--race", action="store_true", help="also practise standing starts and the extra speed of DRS and slipstream")
+    ap.add_argument("--race", action="store_true", help="also practise standing starts the extra speed of DRS and slipstream, and cars with a little more or less grip")
+    ap.add_argument("--edge", type=float, default=0.0, help="keep this far (m) inside the track while training")
     ap.add_argument("--out", default="checkpoints/solo")
     ap.add_argument("--snap", type=int, nargs="*", default=[10, 30, 60, 120, 250, 500], help="keep these stages of learning")
     a = ap.parse_args()
@@ -95,6 +96,7 @@ def main():
     names = tracks.training_set(a.random)
     car = RACE_CAR if a.race else Car()
     sim = Sim(names, a.envs, "cuda", car, seed=a.seed)
+    sim.EDGE = a.edge
     net = load_policy(a.start).train() if a.start else Policy().cuda()
     if a.start:
         with torch.no_grad():
@@ -109,6 +111,7 @@ def main():
             u = torch.rand(a.envs, 3, device="cuda")
             sim.v = torch.where(m & (u[:, 0] < 0.1), torch.zeros_like(sim.v), sim.v)
             sim.flap = torch.where(m, (u[:, 1] < 0.5) * 0.25 * u[:, 2], sim.flap)
+            sim.pace = torch.where(m[:, None], 0.93 + 0.11 * torch.rand(a.envs, 2, device="cuda"), sim.pace)
     opt = torch.optim.Adam(net.parameters(), lr=a.lr, eps=1e-5)
     ref = {t: profile(tracks.racing_line(t), car)[1] for t in tracks.TRAIN}
     T, B = a.horizon, a.envs
@@ -118,7 +121,7 @@ def main():
     best, first, spent = 1e9, 1, 0.0
     state = os.path.join(a.out, "state.pt")
     # everything that changes during training, so a resumed run carries on exactly where it stopped
-    cars = ("p", "h", "v", "q", "s", "e", "dist", "last") + (("flap",) if a.race else ())
+    cars = ("p", "h", "v", "q", "s", "e", "dist", "last") + (("flap", "pace") if a.race else ())
     if a.resume and os.path.exists(state):
         z = torch.load(state, map_location="cuda", weights_only=False)
         same = lambda d: {k: v for k, v in d.items() if k not in ("resume", "out")}  # noqa: E731

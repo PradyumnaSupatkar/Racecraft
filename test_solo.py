@@ -29,7 +29,8 @@ not started. Both run again from the start with repeats.py; the rule above is un
 
 Hills, written down before solo4 was trained: the simulator now has the real heights, and solo4 is solo3
 trained further on hilly circuits in the race car (train.py --start ... --race). It gets the same test, once, with the
-same pass mark; the line times stay those of a flat road. The unseen circuits have been looked at with
+same pass mark (the race driver was then trained further with a margin to the edge, as solo5, because
+solo4 ran off on training and DEV circuits; solo5 takes the test, solo4 never did); the line times stay those of a flat road. The unseen circuits have been looked at with
 earlier drivers, so this is a check that nothing broke, not a fresh test.
 
   python test_solo.py --run solo
@@ -61,9 +62,10 @@ def reliability(net, names, car=Car(), per=200):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--run", default="solo")
+    ap.add_argument("--file", default="best.pt", help="solo5: last.pt, the most reliable over three laps on training and DEV circuits")
     a = ap.parse_args()
-    ck = torch.load(f"checkpoints/{a.run}/best.pt", map_location="cuda", weights_only=False)
-    net = load_policy(f"checkpoints/{a.run}/best.pt")
+    ck = torch.load(f"checkpoints/{a.run}/{a.file}", map_location="cuda", weights_only=False)
+    net = load_policy(f"checkpoints/{a.run}/{a.file}")
     car = Car(**ck["car"])
     laps, rel = lap_times(net, tracks.ALL, car=car), reliability(net, tracks.ALL, car)
     out, gaps = [f"driver: {a.run}, iteration {ck['iter']}, seed {ck['args']['seed']}", "",
