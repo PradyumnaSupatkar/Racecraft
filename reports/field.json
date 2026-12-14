@@ -1,0 +1,38 @@
+{
+ "6 planner": {
+  "passes": 1.446,
+  "touches": 0.738,
+  "off": 0.177,
+  "pushed_off": 0.038,
+  "crashed": 0.138,
+  "three_wide": 0.473,
+  "cars_finishing": 0.941
+ },
+ "6 solo": {
+  "passes": 0.154,
+  "touches": 12.623,
+  "off": 1.115,
+  "pushed_off": 0.808,
+  "crashed": 1.031,
+  "three_wide": 0.608,
+  "cars_finishing": 0.508
+ },
+ "4 planner": {
+  "passes": 0.554,
+  "touches": 0.154,
+  "off": 0.085,
+  "pushed_off": 0.015,
+  "crashed": 0.031,
+  "three_wide": 0.113,
+  "cars_finishing": 0.967
+ },
+ "4 solo": {
+  "passes": 0.115,
+  "touches": 6.862,
+  "off": 0.869,
+  "pushed_off": 0.354,
+  "crashed": 0.631,
+  "three_wide": 0.343,
+  "cars_finishing": 0.537
+ }
+}

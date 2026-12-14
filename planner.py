@@ -58,9 +58,9 @@ def drive(net, sim, lo, hi, cap, value=False):
 class Planner:
     """Chooses for the cars in `seats` of every race; the other cars are the solo driver unless told otherwise."""
 
-    def __init__(self, sim: Race, net, seats=(0,), rel=0.5, stick=0.05, margin=0.5, tail=1.5, horizon=HORIZON, close=0.2):
+    def __init__(self, sim: Race, net, seats=(0,), rel=0.5, stick=0.05, margin=0.5, tail=1.5, horizon=HORIZON, close=0.2, defend=True, firm=False):
         self.sim, self.net, self.seats, self.rel, self.stick, self.margin = sim, net, seats, rel, stick, margin
-        self.tail, self.horizon, self.close = tail, horizon, close
+        self.tail, self.horizon, self.close, self.defend, self.firm = tail, horizon, close, defend, firm
         E, M, K = sim.E, sim.M, len(OPTIONS)
         self.K, self.t = K, 0
         self.copies = {}                                # room to play out the options, by number of cars planning at once
@@ -112,6 +112,11 @@ class Planner:
             x = getattr(s, k)
             setattr(c, k, x[race][:, None].expand(E, K, M, M).flatten(0, 1).clone() if k in ("order", "apart") else spread(x))
         c.by = spread(s.by % M) + rk.repeat_interleave(M) * M
+        g = s.gaps()[race, seat] + 1e6 * (torch.arange(M, device=s.dev) == seat[:, None])
+        free = ~((g > -LENGTH / 2) & (g < 60)).any(1)
+        # nobody ahead or alongside: a firm leader only minds contact it would be blamed for. If it minded being
+        # hit from behind, it would get out of the way of every car that comes close
+        wary = 1.0 - free.float().repeat_interleave(K) * float(self.firm)
         opt = self.options(race, seat)
         now = torch.stack([self.lo, self.hi, self.road_t, self.cap, self.cap_t], 1).view(s.E, 1, M, 5)[race].expand(E, K, M, 5).clone()
         now[row, :, seat] = opt
@@ -131,7 +136,7 @@ class Planner:
             g, e = c.gaps()[rk, sk], c.e.view(-1, M)
             tight = (g.abs() < LENGTH + 0.6) & ((e - e[rk, sk][:, None]).abs() < 2.0 + self.margin * 0.6)
             tight[rk, sk] = False
-            r = (pv[rk, sk] + self.rel * gain) / 10 - 3.0 * c.pay[me] - 1.0 * (c.hit[me] > 0).float() - self.close * tight.any(1).float()
+            r = (pv[rk, sk] + self.rel * gain) / 10 - 3.0 * c.pay[me] - wary * ((c.hit[me] > 0).float() + self.close * tight.any(1).float())
             passed = c.passed[rk, sk].float().sum(1) - c.passed[rk, :, sk].float().sum(1)
             shove = (c.pushed & (c.by == me.repeat_interleave(M))).view(-1, M).any(1).float()
             # being hit is bad, but only a crash it would be blamed for ends the plan: otherwise the car in
@@ -147,9 +152,9 @@ class Planner:
         alone = (s.gaps()[race, seat].abs() + 1e6 * (torch.arange(M, device=s.dev) == seat[:, None])).amin(1) > 80
         score[alone, 0] += 1e3        # nobody near: just drive
         # easing off is for a car ahead or alongside, not for one behind: that one has to look out
-        g = s.gaps()[race, seat] + 1e6 * (torch.arange(M, device=s.dev) == seat[:, None])
-        free = ~((g > -LENGTH / 2) & (g < 60)).any(1)
         score[free[:, None] & torch.tensor([o[2] < 1 for o in OPTIONS], device=s.dev)] -= 1e3
+        if not self.defend:             # for an experiment: ignore a car behind until it is alongside
+            score[free, 0] += 1e3
         old = self.choice.view(s.E, M)[race, seat]
         score[torch.arange(E, device=s.dev), old] += self.stick
         best = score.argmax(1)
@@ -229,7 +234,7 @@ def field(net, cars=6, names=None, races=65, seconds=75, spread=0.03, seed=77, p
     plan = Planner(sim, net, tuple(range(M)) if planned else (), **kw)
     z = lambda: torch.zeros(E, device=sim.dev)  # noqa: E731
     c, rows, events = {k: z() for k in ("passes", "touches", "off", "pushed_off", "crashed", "three_wide")}, [], []
-    base = sim.s - sim.prg
+    base = (sim.s - sim.prg).view(E, M)[:, :1].expand(E, M).flatten()
     for step in range(int(seconds / sim.DT)):
         act = plan.act()
         if record:

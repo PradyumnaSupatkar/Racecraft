@@ -1,6 +1,10 @@
 """Record two-car races between planners for the viewer's race mode: one per circuit, a car 5% better
 starting behind. Of several starts it keeps one with a pass, if there is one, so these are highlights,
-not typical races; the counts over all starts are saved beside them.  python export_race.py"""
+not typical races; the counts over all starts are saved beside them.
+
+  python export_race.py      two cars
+  python export_race.py 6    six cars
+  add "firm" for leaders that hold their line (planner.py)"""
 import json
 import os
 
@@ -9,14 +13,14 @@ import torch
 import tracks
 from export import OUT, car_doc
 from live import write
-from planner import Planner, load_solo
+from planner import Planner, field, load_solo
 from race import Race
 
 PER, SECONDS, EDGE = 24, 75, 0.05
 
 
 @torch.no_grad()
-def main():
+def main(firm=False):
     names = tracks.TRAIN          # the test circuits stay out until the method is final
     sim = Race(names, PER * len(names), 2, "cuda", seed=2026, spread=0.0, alone=0.0)
     sim.pace[::2] = 1 + EDGE
@@ -28,8 +32,8 @@ def main():
         setattr(sim, k, getattr(sim, k)[flip])
     P = sim.prg.view(E, 2)
     sim.order = (P[:, None] > P[:, :, None]).float()
-    plan, live = Planner(sim, load_solo(), (0, 1)), torch.ones(E, dtype=torch.bool, device=sim.dev)
-    base = sim.s - sim.prg                              # so that distance reads as a place on the circuit
+    plan, live = Planner(sim, load_solo(), (0, 1), firm=firm), torch.ones(E, dtype=torch.bool, device=sim.dev)
+    base = (sim.s - sim.prg).view(E, 2)[:, :1].expand(E, 2).flatten()      # so that distance reads as a place on the circuit
     rows, lasted, passed, touch = [], torch.zeros(E, device=sim.dev), torch.full((E,), 1e9, device=sim.dev), torch.zeros(E, device=sim.dev)
     close = torch.zeros(E, device=sim.dev)
     for t in range(int(SECONDS / sim.DT)):
@@ -42,7 +46,8 @@ def main():
         live = live & ~off.view(E, 2).any(1) & ~sim.crash
         lasted += live
     X = torch.stack(rows).numpy()
-    os.makedirs(os.path.join(OUT, "race"), exist_ok=True)
+    folder = "race_firm" if firm else "race"
+    os.makedirs(os.path.join(OUT, folder), exist_ok=True)
     index = []
     for j, n in enumerate(names):
         mine = [r for r in range(E) if int(sim.track[2 * r]) == j]
@@ -54,11 +59,38 @@ def main():
                 for c, nm in ((1, "Car ahead"), (0, "Chasing car, 5% better"))]
         info = {"name": n, "passes": sum(float(passed[r]) < 1e8 for r in mine), "starts": len(mine),
                 "passed_at": round(float(passed[r]), 1) if got else None, "touch": round(float(touch[r]), 1)}
-        write(os.path.join("..", "race", n + ".json"), {**info, "cars": cars})
+        write(os.path.join("..", folder, n + ".json"), {**info, "cars": cars})
         index.append(info)
         print(info, flush=True)
-    write(os.path.join("..", "race", "index.json"), index)
+    write(os.path.join("..", folder, "index.json"), index)
+
+
+def group(cars=6, per=10, firm=False):
+    """One race per circuit with more cars: of several starts, the one with the most passes in which everybody finishes."""
+    names = tracks.TRAIN
+    out, events, sim, X = field(load_solo(), cars, names, per * len(names), SECONDS, seed=2026, record=True, firm=firm)
+    print(cars, "cars", out, flush=True)
+    folder = f"race{cars}" + ("_firm" if firm else "")
+    os.makedirs(os.path.join(OUT, folder), exist_ok=True)
+    gone, pace, index = sim.out.view(-1, cars).cpu().numpy(), sim.pace.mean(1).view(-1, cars).cpu().numpy(), []
+    for j, n in enumerate(names):
+        mine = range(j, per * len(names), len(names))
+        count = {r: sum(e["race"] == r for e in events) for r in mine}
+        r = max(mine, key=lambda r: (count[r] - 3 * gone[r].sum()))
+        docs = []
+        for c in range(cars):
+            x = X[:, cars * r + c]
+            end = int((x[:, 7] == 0).sum())
+            docs.append({**car_doc(0, {"rows": x[:end], "cross": [], "off": end < len(x)}, len(x), 0),
+                         "name": f"Car {c + 1}", "pace": round(float(pace[r, c] - 1) * 100, 1)})
+        info = {"name": n, "passes": count[r], "starts": per, "all_passes": sum(count.values()), "out": int(gone[r].sum()), "field": cars}
+        write(os.path.join("..", folder, n + ".json"), {**info, "cars": docs})
+        index.append(info)
+        print(info, flush=True)
+    write(os.path.join("..", folder, "index.json"), index)
 
 
 if __name__ == "__main__":
-    main()
+    import sys
+    firm, n = "firm" in sys.argv, [int(x) for x in sys.argv[1:] if x.isdigit()]
+    group(n[0], firm=firm) if n else main(firm)

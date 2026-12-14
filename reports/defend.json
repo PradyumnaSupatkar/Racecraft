@@ -1,0 +1,44 @@
+{
+ "close": {
+  "races": 485,
+  "towards_inside_m": 0.14,
+  "95%": [
+   0.08,
+   0.21
+  ],
+  "share_over_1m_inside": 0.09,
+  "share_over_1m_outside": 0.02
+ },
+ "far": {
+  "races": 85,
+  "towards_inside_m": -0.02,
+  "95%": [
+   -0.05,
+   0.0
+  ],
+  "share_over_1m_inside": 0.0,
+  "share_over_1m_outside": 0.0
+ },
+ "leader_plans": {
+  "got_past": 0.396,
+  "win_from_behind": 0.38,
+  "fault": 0.019,
+  "rival_fault": 0.021,
+  "crash": 0.0
+ },
+ "leader_blind": {
+  "got_past": 0.008,
+  "win_from_behind": 0.008,
+  "fault": 0.004,
+  "rival_fault": 0.285,
+  "crash": 0.033
+ },
+ "soft_and_no_reaction": [
+  "may defend {'win': 0.673, 'win_from_behind': 0.369, 'win_from_ahead': 0.952, 'got_past': 0.382, 'was_passed': 0.037, 'fault': 0.01, 'rival_fault': 0.021, 'off': 0.01, 'shoved_rival': 0.0, 'crash': 0.0, 'finished': 0.99}",
+  "may not   {'win': 0.504, 'win_from_behind': 0.056, 'win_from_ahead': 0.915, 'got_past': 0.056, 'was_passed': 0.004, 'fault': 0.0, 'rival_fault': 0.006, 'off': 0.042, 'shoved_rival': 0.0, 'crash': 0.0, 'finished': 0.954}"
+ ],
+ "firm": [
+  "firm leader, edge 0.05 {'win': 0.54, 'win_from_behind': 0.072, 'win_from_ahead': 0.97, 'got_past': 0.072, 'was_passed': 0.015, 'fault': 0.002, 'rival_fault': 0.008, 'off': 0.008, 'shoved_rival': 0.0, 'crash': 0.0, 'finished': 0.988}",
+  "firm leader, edge 0.0 {'win': 0.527, 'win_from_behind': 0.02, 'win_from_ahead': 0.993, 'got_past': 0.02, 'was_passed': 0.007, 'fault': 0.004, 'rival_fault': 0.008, 'off': 0.006, 'shoved_rival': 0.0, 'crash': 0.0, 'finished': 0.987}"
+ ]
+}

@@ -75,6 +75,30 @@ fault pays: the one behind, unless it was half a car length alongside; side by s
 
 With equal cars the planner gets past 7-9% of the time from behind.
 
+**Much of that overtaking is the leader's doing.** The car in front looked as if it was defending, so we
+tested it (`defend.py`), on the same 520 starts with the chasing car 5% better:
+
+| Car in front | Gets passed |
+|---|---|
+| As above ("soft") | 38% |
+| May not react to a car behind until it is alongside | 6% |
+| "Firm": may react, but ignores contact it would not be blamed for | 7% |
+
+It does drift to the inside with a car close behind, by 0.14 m on average (95% interval 0.08 to 0.21, and
+nothing with no car near), but on balance its moves help the car behind: it gets out of the way of a car
+that looks about to hit it. Both kinds of leader are kept (`firm=True`) and can be seen in the viewer.
+
+**More cars.** 130 starts, 60 seconds, cars up to 3% better or worse, soft leaders:
+
+| | 4 cars, blind | 4 cars, planner | 6 cars, blind | 6 cars, planner |
+|---|---|---|---|---|
+| Cars still running at the end | 54% | **97%** | 51% | **94%** |
+| At-fault touches per race | 6.9 | **0.2** | 12.6 | **0.7** |
+| Overtakes per race | 0.1 | 0.6 | 0.2 | 1.4 |
+
+In groups firm leaders change little so far (1.6 against 1.7 overtakes in 75 s), because only a car with
+nobody ahead of it counts as a leader.
+
 **What went wrong on the way.**
 - Learning to race by trial and error (`train_race.py`) was stopped after 100 of 1,500 rounds. It had become
   timid and stopped overtaking. That is too early to say it would not work.
@@ -87,7 +111,7 @@ With equal cars the planner gets past 7-9% of the time from behind.
 the other car is currently doing, which a real driver has to guess. Settings were tuned on these 13 circuits;
 Silverstone, Sao Paulo and Suzuka have not been raced. The races in the viewer are picked highlights.
 
-Numbers: `reports/duels.json`.
+Numbers: `reports/duels.json`, `reports/field.json`, `reports/defend.json`.
 
 ## Run it
 
@@ -99,7 +123,8 @@ python test_solo.py --run solo3
 python export.py --ckpt checkpoints/solo3 --stages iter10 iter30 iter60 iter250 best
 python test_race.py              # contact, fault and slipstream checks
 python planner.py                # two-car races, with statistics
-python export_race.py            # races for the viewer
+python defend.py                 # does the car in front defend?
+python export_race.py            # two-car races for the viewer; add 6 for six cars, firm for firm leaders
 python -m http.server 8793 --directory viewer
 ```
 

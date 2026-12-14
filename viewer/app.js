@@ -4,7 +4,7 @@ import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 
 const $ = (id) => document.getElementById(id);
 const COLORS = ["#8d99a6", "#e7a21a", "#d2402b", "#2f6fd0", "#0fa36b"];
-const st = { doc: null, cars: [], sel: 0, t: 0, end: 1, play: true, rate: 1, cam: "chase", live: false, race: false, status: null };
+const st = { doc: null, cars: [], sel: 0, t: 0, end: 1, play: true, rate: 1, cam: "chase", live: false, race: false, field: 2, firm: false, status: null };
 
 const renderer = new THREE.WebGLRenderer({ canvas: $("scene"), antialias: true });
 renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
@@ -185,7 +185,8 @@ function at(c, t) {
 }
 
 const getJson = async (path) => { const r = await fetch(`data/${path}`, { cache: "no-store" }); if (!r.ok) throw new Error(`${path}: ${r.status}`); return r.json(); };
-const tint = (i, n) => (st.race ? ["#2f6fd0", "#e0701a"][i] : COLORS[COLORS.length - n + i]);      // the newest driver is always green
+const tint = (i, n) => (st.race ? ["#2f6fd0", "#e0701a", "#0fa36b", "#c42f5c", "#e3b51c", "#7a5cc9"][i] : COLORS[COLORS.length - n + i]);      // the newest driver is always green
+const raceDir = () => (st.field > 2 ? `race${st.field}` : "race") + (st.firm ? "_firm" : "");
 const lapOf = (c) => (st.live ? c.cross[0] : c.cross.length > 1 ? c.cross[1] - c.cross[0] : undefined);
 const doneAt = (c) => (st.live ? c.cross[0] : c.cross[1]);
 
@@ -236,7 +237,7 @@ async function nextVersion() {       // between races: bring in the newest versi
 
 async function load(name) {
   $("loading").classList.remove("gone");
-  const d = await getJson(`${name}.json`), race = st.race ? await getJson(`race/${name}.json`) : null, cars = race ? race.cars : st.live ? await liveCars(name) : d.cars;
+  const d = await getJson(`${name}.json`), race = st.race ? await getJson(`${raceDir()}/${name}.json`) : null, cars = race ? race.cars : st.live ? await liveCars(name) : d.cars;
   if (world) { scene.remove(world); world.traverse((o) => { o.geometry?.dispose(); if (o.material) { o.material.map?.dispose(); o.material.dispose(); } }); }
   st.doc = d;
   world = buildWorld(d); scene.add(world);
@@ -244,7 +245,8 @@ async function load(name) {
   $("note").textContent = d.held_out
     ? "This circuit was kept out of training: the driver has never seen it."
     : "The same driver at five points of its training. Nobody showed it how to drive.";
-  if (race) $("note").textContent = `${race.passed_at ? `The chasing car gets past after ${Math.round(race.passed_at)} seconds.` : "No pass in this one."} From ${race.starts} starts here, it got past in ${race.passes}.`;
+  if (race?.field) $("note").textContent = `Six equal drivers in cars up to 3% better or worse. ${race.passes} overtakes in ${Math.round(st.end - 1)} seconds${race.out ? `, ${race.out} out` : ""}. Picked as the liveliest of ${race.starts} starts here.`;
+  else if (race) $("note").textContent = `${race.passed_at ? `The chasing car gets past after ${Math.round(race.passed_at)} seconds.` : "No pass in this one."} From ${race.starts} starts here, it got past in ${race.passes}.`;
   showStatus();
   drawMap();
   $("loading").classList.add("gone");
@@ -317,14 +319,17 @@ function draw(dt) {
   drawTrail(mine); moveCamera(me, dt);
   renderer.render(scene, camera);
 
-  const front = st.race ? Math.max(...states.map((s) => s.d)) : 0;
+  const running = states.filter((s) => !s.off), speed = running.reduce((v, s) => v + s.v, 0) / Math.max(running.length, 1);      // one speed for all, so gaps stay in order
+  const front = st.race ? Math.max(...states.map((s) => (s.off ? -1 : s.d))) : 0;
   [...$("tower").children].forEach((b, i) => {
     if (st.race) {
-      const s = states[i], lead = s.d === front;
-      b.classList.toggle("on", i === st.sel);
-      b.querySelector("output").textContent = lead ? "1st" : `+${((front - s.d) / Math.max(s.v, 10)).toFixed(2)} s`;
-      b.querySelector("small").textContent = lead ? "leading" : `${(front - s.d).toFixed(0)} m behind`;
-      b.style.order = lead ? 0 : 1;
+      const c = st.cars[i], s = states[i], gone = c.off && st.t > (c.x.length - 1) * st.doc.dt;
+      const place = gone ? states.length : 1 + states.filter((o, j) => j !== i && !o.off && o.d > s.d).length;
+      const pace = c.pace === undefined ? "" : `, car ${c.pace >= 0 ? "+" : ""}${c.pace.toFixed(1)}%`;
+      b.classList.toggle("on", i === st.sel); b.classList.toggle("out", gone);
+      b.querySelector("output").textContent = gone ? "Out" : place === 1 ? "1st" : `+${((front - s.d) / Math.max(speed, 10)).toFixed(2)} s`;
+      b.querySelector("small").textContent = (gone ? "out of the race" : place === 1 ? "leading" : `${(front - s.d).toFixed(0)} m behind`) + pace;
+      b.style.order = gone ? 9 : place;
       return;
     }
     const c = st.cars[i], s = states[i], L = st.doc.L, lap = st.t >= doneAt(c) ? lapOf(c) : null;
@@ -352,8 +357,11 @@ const list = await getJson("index.json"), q = new URLSearchParams(location.searc
 async function mode(kind, want) {
   const live = kind === "live";
   st.live = live; st.race = kind === "race";
-  const races = st.race ? await getJson("race/index.json").catch(() => null) : null;
+  const races = st.race ? await getJson(`${raceDir()}/index.json`).catch(() => null) : null;
   if (st.race && !races) st.race = false;
+  $("field").hidden = $("style").hidden = !st.race;
+  [...$("style").children].forEach((b) => b.classList.toggle("on", (b.dataset.v === "firm") === st.firm));
+  [...$("field").children].forEach((b) => b.classList.toggle("on", +b.dataset.v === st.field));
   if (live) { try { st.status = await getJson("live/status.json"); } catch { st.status = null; } }
   if (live && !st.status) { st.live = false; $("loading").classList.add("gone"); }
   [...$("mode").children].forEach((b) => b.classList.toggle("on", b.dataset.v === (st.live ? "live" : st.race ? "race" : "replay")));
@@ -366,7 +374,11 @@ async function mode(kind, want) {
   if (live && !st.live) $("note").textContent = "No live run found. Start live.py beside the trainer, then press Live again.";
 }
 $("track").onchange = (e) => load(e.target.value);
+$("field").onclick = (e) => { const b = e.target.closest("button"); if (b) { st.field = +b.dataset.v; mode("race", $("track").value); } };
+$("style").onclick = (e) => { const b = e.target.closest("button"); if (b) { st.firm = b.dataset.v === "firm"; mode("race", $("track").value); } };
 $("mode").onclick = (e) => { const b = e.target.closest("button"); if (b) mode(b.dataset.v, $("track").value); };
+if (q.get("race") === "6") st.field = 6;
+st.firm = q.has("firm");
 await mode(q.has("live") ? "live" : q.has("race") ? "race" : "replay", q.get("track") ?? (q.has("live") ? "" : "Monza"));
 Object.assign(st, { draw, load, setCars, mode });
 window.racecraft = st;

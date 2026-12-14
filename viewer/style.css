@@ -9,7 +9,8 @@ section { position:fixed; background:var(--panel); border-radius:6px }
 #left section { position:static }
 #head { padding:14px 16px }
 #mode { margin:9px 0 0 } .seg button { flex:1; font:inherit; font-weight:600; padding:6px 11px; border:0; border-radius:4px; background:none; color:inherit; cursor:pointer; white-space:nowrap }
-#mode .on { background:var(--ink); color:#f4f6f0 }
+#field, #style { margin-top:6px } #field[hidden], #style[hidden] { display:none }
+#mode .on, #field .on, #style .on { background:var(--ink); color:#f4f6f0 }
 #progress { margin-top:10px; font-size:12px; color:var(--mut); font-variant-numeric:tabular-nums }
 #progress i { display:block; height:7px; margin-bottom:4px; background:rgba(20,33,27,.12); border-radius:2px; overflow:hidden } #progress u { display:block; height:100%; width:0; background:var(--go); transition:width .6s }
 h1 { font-size:21px; font-weight:700; letter-spacing:-.01em }
