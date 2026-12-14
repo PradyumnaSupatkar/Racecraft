@@ -7,6 +7,7 @@ not typical races; the counts over all starts are saved beside them.
   add "soft" for leaders that move out of the way (planner.py)"""
 import json
 import os
+from collections import Counter
 
 import numpy as np
 import torch
@@ -70,8 +71,13 @@ def main(firm=True):
 def group(cars=6, per=10, firm=True):
     """One race per circuit with more cars, over LAPS laps from the grid: of several starts, the one with the most passes in which everybody finishes."""
     names = tracks.TRAIN
-    out, events, sim, X = field(load_solo(), cars, names, per * len(names), laps=LAPS, seed=2026, record=True, firm=firm, say=300)
+    out, events, sim, X = field(load_solo(), cars, names, per * len(names), laps=LAPS, seed=2026, record=True, firm=firm, say=100, save=f"runs/grid{cars}_{firm}.pt")
     print(cars, "cars", out, flush=True)
+    if firm:            # the numbers over all the races, not only the one shown
+        by = lambda k: dict(sorted(Counter(e[k] for e in events).items(), key=lambda x: -x[1] if k == "track" else x[0]))  # noqa: E731
+        json.dump({"races": per * len(names), "cars": cars, "laps": LAPS, **out, "passes_by_lap": by("lap"), "passes_by_circuit": by("track"),
+                   "after_lap_1_by_circuit": dict(Counter(e["track"] for e in events if e["lap"] > 1).most_common()), "events": events},
+                  open(f"reports/grid{cars}.json", "w"))
     folder = f"grid{cars}" + ("" if firm else "_soft")
     os.makedirs(os.path.join(OUT, folder), exist_ok=True)
     gone, pace, index = sim.out.view(-1, cars).cpu().numpy(), sim.pace.mean(1).view(-1, cars).cpu().numpy(), []

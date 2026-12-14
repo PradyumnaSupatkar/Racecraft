@@ -8,6 +8,8 @@ scored by: progress, ground gained on the rivals, places, contact, leaving the t
 ends with."""
 from __future__ import annotations
 
+import os
+
 import torch
 
 import tracks
@@ -16,7 +18,7 @@ from sim import LOOK, Sim
 from train import load_policy
 
 HORIZON = 3.0       # s
-EVERY = 4           # steps of 0.1 s between decisions; cars take turns
+EVERY = 2           # steps of 0.1 s between decisions; cars take turns
 STATE = ("p", "h", "v", "q", "s", "e", "dist", "last", "pace", "prg", "order", "apart", "wrong", "out", "hold", "right", "drs_from")
 WIDE = 50.0         # m: no limit on that side
 
@@ -56,9 +58,9 @@ def drive(net, sim, lo, hi, cap, value=False):
 class Planner:
     """Chooses for the cars in `seats` of every race; the other cars are the solo driver unless told otherwise."""
 
-    def __init__(self, sim: Race, net, seats=(0,), rel=0.5, stick=0.05, margin=0.5, tail=1.5, horizon=HORIZON, close=0.2, defend=True, firm=True):
+    def __init__(self, sim: Race, net, seats=(0,), rel=0.5, stick=0.05, margin=0.9, tail=1.5, horizon=HORIZON, close=0.6, defend=True, firm=True, care=3.0):
         self.sim, self.net, self.seats, self.rel, self.stick, self.margin = sim, net, seats, rel, stick, margin
-        self.tail, self.horizon, self.close, self.defend, self.firm = tail, horizon, close, defend, firm
+        self.tail, self.horizon, self.close, self.defend, self.firm, self.care = tail, horizon, close, defend, firm, care
         E, M, K = sim.E, sim.M, len(OPTIONS)
         self.K, self.t = K, 0
         self.copies = {}                                # room to play out the options, by number of cars planning at once
@@ -137,13 +139,13 @@ class Planner:
             tight = (g.abs() < LENGTH + 0.6) & ((e - e[rk, sk][:, None]).abs() < 2.0 + self.margin * 0.6)
             tight[rk, sk] = False
             bump = (c.hit[me] > 0) & ((tight & minds).any(1) | (not self.firm))
-            r = (pv[rk, sk] + self.rel * gain) / 10 - 3.0 * c.pay[me] - bump.float() * (1 + 2 * slows.float()) - self.close * (tight & minds).any(1).float()
+            r = (pv[rk, sk] + self.rel * gain) / 10 - 3.0 * self.care * c.pay[me] - bump.float() * (1 + 2 * slows.float()) - self.close * (tight & minds).any(1).float()
             passed = c.passed[rk, sk].float().sum(1) - c.passed[rk, :, sk].float().sum(1)
             shove = (c.pushed & (c.by == me.repeat_interleave(M))).view(-1, M).any(1).float()
             # being hit is bad, but only a crash it would be blamed for ends the plan: otherwise the car in
             # front gives way to anyone who looks like running into it
             over = off[me] | ((c.hit[me] > CRASH) & (c.pay[me] > 1))
-            r = r + passed - 10 * (off[me] & ~c.pushed[me]).float() - 10 * shove
+            r = r + passed - 10 * self.care * ((off[me] & ~c.pushed[me]).float() + shove)
             score += disc * live * r
             live = live * (~over).float()
             disc *= 0.99
@@ -226,11 +228,13 @@ def duel(net, seats=(0,), names=None, races=520, seconds=60, edge=0.0, air=None,
 
 
 @torch.no_grad()
-def field(net, cars=6, names=None, races=65, seconds=75, laps=0, spread=0.03, seed=77, planned=True, record=False, air=None, say=0, **kw):
+def field(net, cars=6, names=None, races=65, seconds=75, laps=0, spread=0.03, seed=77, planned=True, record=False, air=None, say=0, stop=0, save=None, **kw):
     """Races with more cars, each up to `spread` better or worse than standard, in random order.
     laps > 0: from a standing start on the grid, over that many laps. Otherwise `seconds` long from a random
     place on the circuit. A car that leaves the track or is in a heavy crash is out; the others carry on.
     Cars that have finished drive on, but nothing that happens to them counts any more.
+
+    save: a file in which to keep the state now and then; if it is there already, the races carry on from it.
 
     Each pass is logged with where the two cars were last level (s) and where the pass was complete (clear),
     the lap, and whether the passing car had DRS open when they were level."""
@@ -240,7 +244,7 @@ def field(net, cars=6, names=None, races=65, seconds=75, laps=0, spread=0.03, se
     L = (sim.len * sim.ds)[sim.track]
     if laps:
         sim.grid()
-        seconds = laps * 130
+        seconds = stop or laps * 130
     plan = Planner(sim, net, tuple(range(M)) if planned else (), **kw)
     z = lambda: torch.zeros(E, device=sim.dev)  # noqa: E731
     c, rows, events = {k: z() for k in ("passes", "lap1_passes", "drs_passes", "touches", "off", "pushed_off", "crashed", "three_wide")}, [], []
@@ -248,8 +252,19 @@ def field(net, cars=6, names=None, races=65, seconds=75, laps=0, spread=0.03, se
     finish = torch.full((sim.n,), float("nan"), device=sim.dev)
     lead = lambda: sim.prg.view(E, M)[:, :, None] - sim.prg.view(E, M)[:, None]      # row car ahead of column car by  # noqa: E731
     was_lead, level, wing = lead(), torch.zeros(E, M, M, device=sim.dev), torch.zeros(E, M, M, dtype=torch.bool, device=sim.dev)
-    grid = sim.prg.clone()
-    for step in range(int(seconds / sim.DT)):
+    grid, first = sim.prg.clone(), 0
+    parts = lambda x: {k: v for k, v in vars(x).items() if torch.is_tensor(v)}  # noqa: E731
+    if save and os.path.exists(save):
+        d = torch.load(save, map_location="cuda", weights_only=False)
+        vars(sim).update(d["sim"])
+        vars(plan).update(d["plan"])
+        c, rows, events, finish, was_lead, level, wing, grid, first = d["rest"]
+        rows = [x.cpu() for x in rows]
+        print(f"carrying on from {first * sim.DT:.0f} s", flush=True)
+    for step in range(first, int(seconds / sim.DT)):
+        if save and step % 100 == 0 and step > first:
+            torch.save({"sim": parts(sim), "plan": {**parts(plan), "t": plan.t}, "rest": (c, rows, events, finish, was_lead, level, wing, grid, step)}, save + ".tmp")
+            os.replace(save + ".tmp", save)
         act = plan.act()
         if record:
             opened = sim.flap / max(sim.air.drs, 1e-6) if step else torch.zeros(sim.n, device=sim.dev)
@@ -283,6 +298,8 @@ def field(net, cars=6, names=None, races=65, seconds=75, laps=0, spread=0.03, se
         if say and step % say == 0:
             print(f"{step * sim.DT:.0f} s", {k: round(float(v.mean()), 2) for k, v in c.items()}, flush=True)
     out = {k: round(float(v.mean()), 3) for k, v in c.items()}
+    if save and os.path.exists(save):
+        os.remove(save)
     out["cars_finishing"] = round(float((~finish.isnan() if laps else ~sim.out).float().mean()), 3)
     sim.finish, sim.grid_place = finish, grid
     return (out, events, sim, torch.stack(rows).numpy()) if record else (out, events)

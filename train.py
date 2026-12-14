@@ -34,8 +34,9 @@ class Policy(nn.Module):
 
 
 def load_policy(path, device="cuda"):
-    """A saved driver. One from before the hills gets inputs for them that do nothing yet."""
-    net, z = Policy().to(device), torch.load(path, map_location=device, weights_only=False)["model"]
+    """A saved driver (a file, or one already read). One from before the hills gets inputs for them that do nothing yet."""
+    z = path if isinstance(path, dict) else torch.load(path, map_location=device, weights_only=False)
+    net, z = Policy().to(device), dict(z["model"])
     for k in ("pi.0.weight", "vf.0.weight"):
         z[k] = nn.functional.pad(z[k], (0, Sim.OBS - z[k].shape[1]))
     net.load_state_dict(z)
@@ -86,7 +87,7 @@ def main():
     ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--resume", action="store_true", help="carry on from <out>/state.pt if it exists")
     ap.add_argument("--start", help="begin from this saved driver instead of from nothing")
-    ap.add_argument("--race", action="store_true", help="also practise standing starts the extra speed of DRS and slipstream, and cars with a little more or less grip")
+    ap.add_argument("--race", action="store_true", help="train the race driver: hills, the race car, standing starts, the speed of DRS, and varying grip")
     ap.add_argument("--edge", type=float, default=0.0, help="keep this far (m) inside the track while training")
     ap.add_argument("--out", default="checkpoints/solo")
     ap.add_argument("--snap", type=int, nargs="*", default=[10, 30, 60, 120, 250, 500], help="keep these stages of learning")
@@ -95,6 +96,7 @@ def main():
     os.makedirs(a.out, exist_ok=True)
     names = tracks.training_set(a.random)
     car = RACE_CAR if a.race else Car()
+    Sim.HILLS = a.race                     # stage 1 is on flat roads
     sim = Sim(names, a.envs, "cuda", car, seed=a.seed)
     sim.EDGE = a.edge
     net = load_policy(a.start).train() if a.start else Policy().cuda()

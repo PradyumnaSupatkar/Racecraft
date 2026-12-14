@@ -66,7 +66,7 @@ def main():
     a = ap.parse_args()
     ck = torch.load(f"checkpoints/{a.run}/{a.file}", map_location="cuda", weights_only=False)
     net = load_policy(f"checkpoints/{a.run}/{a.file}")
-    car = Car(**ck["car"])
+    car, Sim.HILLS = Car(**ck["car"]), ck["args"].get("race", False)
     laps, rel = lap_times(net, tracks.ALL, car=car), reliability(net, tracks.ALL, car)
     out, gaps = [f"driver: {a.run}, iteration {ck['iter']}, seed {ck['args']['seed']}", "",
                  f"{'circuit':12s} {'':8s} {'line':>7s} {'driver':>7s} {'gap':>7s}  full laps"], {True: [], False: []}

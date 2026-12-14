@@ -5,11 +5,12 @@ An AI that taught itself to drive, and a planner that makes it race, on maps of 
 **The question:** if AI drivers are told only the rules of racing, and never shown a real race, do they
 overtake at the same corners as real F1 drivers? And what happens to overtaking without slipstream or dirty air?
 
-**Simplifications:** flat circuits, a point-mass car with a grip limit, no tyre wear or fuel burn,
-and some circuit maps that predate layout changes.
+**Simplifications:** a point-mass car with a grip limit, no tyre wear or fuel burn, and some circuit maps
+that predate layout changes (Melbourne, Yas Marina and the last corners of Catalunya).
 
 Circuit maps in `tracks/` come from the [TUMFTM racetrack-database](https://github.com/TUMFTM/racetrack-database)
-(LGPL-3.0, licence included). Unofficial project, not affiliated with Formula 1, the FIA or any team.
+(LGPL-3.0, licence included). Heights, DRS zones and slipstream are derived from
+[OpenF1](https://openf1.org) data, CC BY-NC-SA 4.0, for non-commercial use. Unofficial project, not affiliated with Formula 1, the FIA or any team.
 
 **Physics check** (`physics_check.py`): two numbers (tyre grip and downforce) are fitted to pole times
 on six circuits. On six other circuits the simulated lap is within 2.9% of the real pole on average
@@ -17,7 +18,7 @@ on six circuits. On six other circuits the simulated lap is within 2.9% of the r
 
 ## Stage 1: learning to drive
 
-One policy (PPO, about 118 million practice steps, roughly 20 minutes on a laptop RTX 3050) learns from reward
+On flat roads, with the car as it is in qualifying. One policy (PPO, about 118 million practice steps, roughly 20 minutes on a laptop RTX 3050) learns from reward
 alone: progress along the track, minus a penalty for leaving it. It is never shown a racing line.
 
 **Does it drive, or did it memorise?** Silverstone, Sao Paulo and Suzuka are kept out of training.
@@ -57,12 +58,15 @@ Reports: `reports/test_solo_run1.txt`, `reports/test_solo_run2.txt`, `reports/te
 
 ## Stage 2: racing
 
-**How it works.** The driving is learned (stage 1); the racing is planned. Every 0.4 seconds each car tries
+**How it works.** The driving is learned (stage 1); the racing is planned. Every 0.2 seconds each car tries
 14 options in the simulator, such as keeping left of the rival or braking early, plays each out for
 3 seconds and takes the best (`planner.py`). It is scored on progress, places, contact and staying on track.
 
 **Rules** (`race.py`). Cars get a slipstream and lose downforce in dirty air. In a collision only the car at
 fault pays: the one behind, unless it was half a car length alongside; side by side, the one that moved across.
+
+The tables down to "Firm is now the standard" come from the first version: flat circuits, a guessed slipstream,
+no DRS, and a decision every 0.4 seconds. Stage 3 has what is used now.
 
 **Result.** Two cars, 60 seconds, 520 starts on 13 circuits; the measured car starts behind in half of them.
 
@@ -86,7 +90,7 @@ tested it (`defend.py`), on the same 520 starts with the chasing car 5% better:
 
 It does drift to the inside with a car close behind, by 0.14 m on average (95% interval 0.08 to 0.21, and
 nothing with no car near), but on balance its moves help the car behind: it gets out of the way of a car
-that looks about to hit it. Both kinds are kept (`firm=True` or `False`) and can be seen in the viewer.
+that looks about to hit it. Both kinds are kept (`firm=True` or `False`).
 
 **More cars.** 130 starts, 60 seconds, cars up to 3% better or worse, soft leaders:
 
