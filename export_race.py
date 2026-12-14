@@ -4,7 +4,7 @@ not typical races; the counts over all starts are saved beside them.
 
   python export_race.py      two cars
   python export_race.py 6    six cars
-  add "firm" for leaders that hold their line (planner.py)"""
+  add "soft" for leaders that move out of the way (planner.py)"""
 import json
 import os
 
@@ -20,7 +20,7 @@ PER, SECONDS, EDGE = 24, 75, 0.05
 
 
 @torch.no_grad()
-def main(firm=False):
+def main(firm=True):
     names = tracks.TRAIN          # the test circuits stay out until the method is final
     sim = Race(names, PER * len(names), 2, "cuda", seed=2026, spread=0.0, alone=0.0)
     sim.pace[::2] = 1 + EDGE
@@ -65,7 +65,7 @@ def main(firm=False):
     write(os.path.join("..", folder, "index.json"), index)
 
 
-def group(cars=6, per=10, firm=False):
+def group(cars=6, per=10, firm=True):
     """One race per circuit with more cars: of several starts, the one with the most passes in which everybody finishes."""
     names = tracks.TRAIN
     out, events, sim, X = field(load_solo(), cars, names, per * len(names), SECONDS, seed=2026, record=True, firm=firm)
@@ -92,5 +92,5 @@ def group(cars=6, per=10, firm=False):
 
 if __name__ == "__main__":
     import sys
-    firm, n = "firm" in sys.argv, [int(x) for x in sys.argv[1:] if x.isdigit()]
+    firm, n = "soft" not in sys.argv, [int(x) for x in sys.argv[1:] if x.isdigit()]
     group(n[0], firm=firm) if n else main(firm)

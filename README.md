@@ -86,7 +86,7 @@ tested it (`defend.py`), on the same 520 starts with the chasing car 5% better:
 
 It does drift to the inside with a car close behind, by 0.14 m on average (95% interval 0.08 to 0.21, and
 nothing with no car near), but on balance its moves help the car behind: it gets out of the way of a car
-that looks about to hit it. Both kinds of leader are kept (`firm=True`) and can be seen in the viewer.
+that looks about to hit it. Both kinds are kept (`firm=True` or `False`) and can be seen in the viewer.
 
 **More cars.** 130 starts, 60 seconds, cars up to 3% better or worse, soft leaders:
 
@@ -96,8 +96,11 @@ that looks about to hit it. Both kinds of leader are kept (`firm=True`) and can 
 | At-fault touches per race | 6.9 | **0.2** | 12.6 | **0.7** |
 | Overtakes per race | 0.1 | 0.6 | 0.2 | 1.4 |
 
-In groups firm leaders change little so far (1.6 against 1.7 overtakes in 75 s), because only a car with
-nobody ahead of it counts as a leader.
+**Firm is now the standard**, and is what the comparison with real F1 will use: a driver that moves aside
+for a car behind says little about where a circuit allows overtaking. In a group, every driver is firm
+towards the cars behind it. On the same 130 six-car starts that gives 0.8 overtakes per race instead of
+1.4, with 94% of cars still finishing, but also more contact: 1.1 at-fault touches per race instead of
+0.7, and 0.26 cars per race in a heavy crash instead of 0.14.
 
 **What went wrong on the way.**
 - Learning to race by trial and error (`train_race.py`) was stopped after 100 of 1,500 rounds. It had become
@@ -124,7 +127,7 @@ python export.py --ckpt checkpoints/solo3 --stages iter10 iter30 iter60 iter250 
 python test_race.py              # contact, fault and slipstream checks
 python planner.py                # two-car races, with statistics
 python defend.py                 # does the car in front defend?
-python export_race.py            # two-car races for the viewer; add 6 for six cars, firm for firm leaders
+python export_race.py            # two-car races for the viewer; add 6 for six cars, soft for soft leaders
 python -m http.server 8793 --directory viewer
 ```
 

@@ -55,7 +55,7 @@ def main(races=520, seconds=60):
     sim = Race(names, races, 2, "cuda", seed=31, spread=0.0, alone=0.0)
     P = sim.prg.view(-1, 2)
     sim.pace = torch.where((P < P.flip(1)).flatten()[:, None], 1.05, 1.0).expand(-1, 2).clone()      # the car behind is better
-    plan, rows = Planner(sim, net, (0, 1)), []
+    plan, rows = Planner(sim, net, (0, 1), firm=False), []
     live = torch.ones(races, dtype=torch.bool, device=sim.dev)
     for step in range(int(seconds / sim.DT)):
         if step % 5 == 0 and step > 50:
@@ -81,7 +81,7 @@ def main(races=520, seconds=60):
                   "share_over_1m_inside": round(float((m > 1).mean()), 2), "share_over_1m_outside": round(float((m < -1).mean()), 2)}
         print(k, out[k], flush=True)
     for name, seats in (("leader_plans", (0, 1)), ("leader_blind", (0,))):
-        r = duel(net, seats, edge=0.05, seed=31)
+        r = duel(net, seats, edge=0.05, seed=31, firm=False)
         out[name] = {k: r[k] for k in ("got_past", "win_from_behind", "fault", "rival_fault", "crash")}
         print(name, out[name], flush=True)
     json.dump(out, open("reports/defend.json", "w"), indent=1)

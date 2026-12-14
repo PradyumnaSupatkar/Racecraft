@@ -4,7 +4,7 @@ import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 
 const $ = (id) => document.getElementById(id);
 const COLORS = ["#8d99a6", "#e7a21a", "#d2402b", "#2f6fd0", "#0fa36b"];
-const st = { doc: null, cars: [], sel: 0, t: 0, end: 1, play: true, rate: 1, cam: "chase", live: false, race: false, field: 2, firm: false, status: null };
+const st = { doc: null, cars: [], sel: 0, t: 0, end: 1, play: true, rate: 1, cam: "chase", live: false, race: false, field: 2, firm: true, status: null };
 
 const renderer = new THREE.WebGLRenderer({ canvas: $("scene"), antialias: true });
 renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
@@ -378,7 +378,7 @@ $("field").onclick = (e) => { const b = e.target.closest("button"); if (b) { st.
 $("style").onclick = (e) => { const b = e.target.closest("button"); if (b) { st.firm = b.dataset.v === "firm"; mode("race", $("track").value); } };
 $("mode").onclick = (e) => { const b = e.target.closest("button"); if (b) mode(b.dataset.v, $("track").value); };
 if (q.get("race") === "6") st.field = 6;
-st.firm = q.has("firm");
+st.firm = !q.has("soft");
 await mode(q.has("live") ? "live" : q.has("race") ? "race" : "replay", q.get("track") ?? (q.has("live") ? "" : "Monza"));
 Object.assign(st, { draw, load, setCars, mode });
 window.racecraft = st;

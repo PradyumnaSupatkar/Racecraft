@@ -58,7 +58,7 @@ def drive(net, sim, lo, hi, cap, value=False):
 class Planner:
     """Chooses for the cars in `seats` of every race; the other cars are the solo driver unless told otherwise."""
 
-    def __init__(self, sim: Race, net, seats=(0,), rel=0.5, stick=0.05, margin=0.5, tail=1.5, horizon=HORIZON, close=0.2, defend=True, firm=False):
+    def __init__(self, sim: Race, net, seats=(0,), rel=0.5, stick=0.05, margin=0.5, tail=1.5, horizon=HORIZON, close=0.2, defend=True, firm=True):
         self.sim, self.net, self.seats, self.rel, self.stick, self.margin = sim, net, seats, rel, stick, margin
         self.tail, self.horizon, self.close, self.defend, self.firm = tail, horizon, close, defend, firm
         E, M, K = sim.E, sim.M, len(OPTIONS)
@@ -114,9 +114,9 @@ class Planner:
         c.by = spread(s.by % M) + rk.repeat_interleave(M) * M
         g = s.gaps()[race, seat] + 1e6 * (torch.arange(M, device=s.dev) == seat[:, None])
         free = ~((g > -LENGTH / 2) & (g < 60)).any(1)
-        # nobody ahead or alongside: a firm leader only minds contact it would be blamed for. If it minded being
-        # hit from behind, it would get out of the way of every car that comes close
-        wary = 1.0 - free.float().repeat_interleave(K) * float(self.firm)
+        # a firm driver does not look out for cars that are now behind it: contact with them is their fault. If it
+        # minded being hit from behind, it would get out of the way of every car that comes close
+        minds = ((g > -LENGTH / 2) | (not self.firm)).repeat_interleave(K, 0)
         opt = self.options(race, seat)
         now = torch.stack([self.lo, self.hi, self.road_t, self.cap, self.cap_t], 1).view(s.E, 1, M, 5)[race].expand(E, K, M, 5).clone()
         now[row, :, seat] = opt
@@ -136,7 +136,8 @@ class Planner:
             g, e = c.gaps()[rk, sk], c.e.view(-1, M)
             tight = (g.abs() < LENGTH + 0.6) & ((e - e[rk, sk][:, None]).abs() < 2.0 + self.margin * 0.6)
             tight[rk, sk] = False
-            r = (pv[rk, sk] + self.rel * gain) / 10 - 3.0 * c.pay[me] - wary * ((c.hit[me] > 0).float() + self.close * tight.any(1).float())
+            bump = (c.hit[me] > 0) & ((tight & minds).any(1) | (not self.firm))
+            r = (pv[rk, sk] + self.rel * gain) / 10 - 3.0 * c.pay[me] - bump.float() - self.close * (tight & minds).any(1).float()
             passed = c.passed[rk, sk].float().sum(1) - c.passed[rk, :, sk].float().sum(1)
             shove = (c.pushed & (c.by == me.repeat_interleave(M))).view(-1, M).any(1).float()
             # being hit is bad, but only a crash it would be blamed for ends the plan: otherwise the car in

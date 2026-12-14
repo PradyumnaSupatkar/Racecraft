@@ -34,5 +34,14 @@
   "crashed": 0.631,
   "three_wide": 0.343,
   "cars_finishing": 0.537
+ },
+ "6 planner firm": {
+  "passes": 0.823,
+  "touches": 1.085,
+  "off": 0.108,
+  "pushed_off": 0.008,
+  "crashed": 0.262,
+  "three_wide": 0.229,
+  "cars_finishing": 0.937
  }
 }
