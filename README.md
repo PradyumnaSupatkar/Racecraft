@@ -202,6 +202,38 @@ made every other circuit worse (fewer overtakes, three times the crashes), so it
 
 Numbers: `reports/grid6_3laps.json`, `reports/duel_firm_drs.json`, `reports/real_tracks.json`, `reports/real_air.json`.
 
+## Stage 4: do they overtake where real drivers do?
+
+**Real overtakes** (`real_passes.py`): 38 races of 2023 to 2025 on the 13 circuits, from public timing data. An
+overtake: car A behind car B at one timing point and ahead at the next, both still running; not counted when either car
+is in or near the pit lane, under the safety car or virtual safety car, on a lapped car, or when a car retires. Every
+pass after the first lap is checked on track from the cars' positions, and placed where the cars drew level. Passes
+on wet-weather tyres are left out (our roads are dry).
+
+**The method was fixed and committed before running** (`reports/compare_method.md`): each pass is given to the next
+corner of our map; for each circuit the share of passes at each corner, real against simulated (measured DRS and
+slipstream, 20 two-minute races of six cars per circuit), scored by the total variation distance (0 = the same,
+1 = no overlap). Two rules of thumb are scored the same way: every corner the same, and shares in proportion to
+the straight before each corner. Run once:
+
+| Mean distance from the real shares, 10 circuits | |
+|---|---|
+| Simulator | **0.35** |
+| Rule: in proportion to the straight before the corner | 0.49 |
+| Rule: every corner the same | 0.58 |
+
+The simulator is closer than the better rule by 0.14 (95% interval 0.11 to 0.19, from resampling the real races),
+so it passes the test that was set. The corner with the most real overtakes is among the simulator's top two at
+6 of the 10 circuits.
+
+What it does **not** get right, and the limits of the test:
+- **How many** overtakes a circuit has: across circuits, simulated and real rates hardly agree (rank correlation 0.16).
+- Some circuits have very few simulated passes (Budapest 5, Zandvoort 6), so their shares are rough; the interval
+  above covers the spread of the real races only, not that of the simulated ones.
+- Six cars against twenty, one setting of tyres and fuel, and a map that is a few metres off the real track.
+
+`reports/compare.json`, `reports/real_passes.json` (derived from OpenF1, CC BY-NC-SA 4.0).
+
 ## Run it
 
 ```
@@ -214,7 +246,9 @@ python real_tracks.py            # heights and DRS zones from OpenF1 (a few minu
 python real_air.py               # real slipstream and DRS gains; then python fit_air.py
 python train.py --start checkpoints/solo3/best.pt --race --lr 2e-4 --iters 1200 --out checkpoints/solo4   # ours was stopped at 950
 python train.py --start checkpoints/solo4/last.pt --race --edge 0.4 --off 15 --lr 2e-4 --iters 1000 --out checkpoints/solo5
-python test_race.py              # contact, fault, slipstream, DRS, grid and hill checks
+python test_race.py              # contact, fault, slipstream, DRS, grid, hill and weaving checks
+python real_passes.py            # real overtakes from OpenF1 (a few hours the first time, polite delays)
+python compare.py sim && python compare.py   # the comparison (about 35 minutes on the GPU)
 python planner.py                # two-car races, with statistics
 python defend.py                 # does the car in front defend?
 python export_race.py            # duels for the viewer; add 6 for six cars from the grid (one lap, under half an hour; carries on after a crash)
