@@ -19,7 +19,7 @@ from train import load_policy
 
 HORIZON = 3.0       # s
 EVERY = 2           # steps of 0.1 s between decisions; cars take turns
-STATE = ("p", "h", "v", "q", "s", "e", "dist", "last", "pace", "prg", "order", "apart", "wrong", "out", "hold", "right", "drs_from")
+STATE = ("p", "h", "v", "q", "s", "e", "dist", "last", "pace", "prg", "order", "apart", "wrong", "out", "hold", "right", "drs_from", "anchor", "mdir", "moves", "lock", "ldir", "braking", "must", "strayed", "weave", "rule")
 WIDE = 50.0         # m: no limit on that side
 
 # (which part of the road, how long to keep to it in s, pedal limit, how long that lasts in s)
@@ -30,6 +30,43 @@ OPTIONS = [("all", 9, 1, 0), ("all", 9, 0, 0.5), ("all", 9, -0.5, 0.6), ("all", 
 
 def load_solo(path="checkpoints/solo5/last.pt", device="cuda"):
     return load_policy(path, device)
+
+
+@torch.no_grad()
+def racing_line(net, sim, cars=6, seconds=150):
+    """Where the driver goes when it is alone: sim.line, m left of the centre line at every point of every circuit.
+    Kept in data/lines, one file per circuit and driver."""
+    os.makedirs("data/lines", exist_ok=True)
+    tag = str(abs(hash(tuple(round(float(p.flatten()[0]), 6) for p in net.parameters()))) % 10 ** 8)
+    for j, name in enumerate(sim.names):
+        f = f"data/lines/{name}_{tag}_smooth.pt"
+        if not os.path.exists(f):
+            s = Sim([name], cars, sim.dev, sim.car, seed=3)
+            n, add, cnt = int(s.len[0]), torch.zeros(int(s.len[0]), device=sim.dev), torch.zeros(int(s.len[0]), device=sim.dev)
+            w = torch.full((cars,), WIDE, device=sim.dev)
+            for t in range(int(seconds / s.DT)):
+                _, off = s.step(drive(net, s, -w, w, torch.ones(cars, device=sim.dev)))
+                s.reset(off)
+                if t > 100:
+                    i = s.at(s.s)
+                    add.index_add_(0, i, s.e)
+                    cnt.index_add_(0, i, torch.ones_like(s.e))
+            line = (add / cnt.clamp(min=1)).cpu()
+            seen = (cnt > 0).cpu()
+            idx = torch.arange(n, dtype=torch.float)
+            k = idx[seen]
+            v = line[seen]
+            # fill the gaps between points that were driven over, going round
+            kk, vv = torch.cat([k - n, k, k + n]), torch.cat([v, v, v])
+            pos = torch.searchsorted(kk, idx).clamp(1, len(kk) - 1)
+            a, b = kk[pos - 1], kk[pos]
+            line = vv[pos - 1] + (vv[pos] - vv[pos - 1]) * (idx - a) / (b - a)
+            # smooth over about 40 m: single passes leave the average jagged from one map point to the next
+            r = max(1, int(20 / float(s.ds[0])))
+            line = torch.nn.functional.avg_pool1d(torch.cat([line[-r:], line, line[:r]])[None, None], 2 * r + 1, stride=1)[0, 0]
+            torch.save(line, f)
+        o, n = int(sim.off[j]), int(sim.len[j])
+        sim.line[o:o + n] = torch.load(f, weights_only=True).to(sim.dev)
 
 
 def drive(net, sim, lo, hi, cap, value=False):
@@ -105,6 +142,7 @@ class Planner:
         if E not in self.copies:
             self.copies[E] = Race(s.names, E * K, M, s.dev, s.car, s.air, spread=0)
         c = self.copies[E]
+        c.line = s.line
         row, rk, sk = torch.arange(E, device=s.dev), torch.arange(E * K, device=s.dev), seat.repeat_interleave(K)
         spread = lambda x: x.view(s.E, M, -1)[race][:, None].expand(E, K, M, x[0].numel()).reshape(E * K * M, *x.shape[1:]).clone()  # noqa: E731
         c.track = spread(s.track)
@@ -180,7 +218,11 @@ class Planner:
             rounds = half * 2 if self.t == 0 and m > 1 else [x for n, x in enumerate(half) if self.t % EVERY == n * EVERY // 2]
             for x in rounds:                            # at the start twice: nobody plans without knowing the others' plans
                 race, pos = torch.ones_like(x).nonzero(as_tuple=True)
-                self.decide(race, x[race, pos])
+                seat = x[race, pos]
+                free = ~self.sim.must[race * self.sim.M + seat]        # a defender out of moves, or braking, keeps its line
+                if bool(free.any()):
+                    self.decide(race[free], seat[free])
+            self.road_t = torch.where(self.sim.must, self.road_t.clamp(min=0.5), self.road_t)
         a = drive(self.net, self.sim, torch.where(self.road_t > 0, self.lo, -WIDE), torch.where(self.road_t > 0, self.hi, WIDE),
                   torch.where(self.cap_t > 0, self.cap, 1.0))
         self.road_t, self.cap_t, self.t = self.road_t - self.sim.DT, self.cap_t - self.sim.DT, self.t + 1
@@ -228,7 +270,7 @@ def duel(net, seats=(0,), names=None, races=520, seconds=60, edge=0.0, air=None,
 
 
 @torch.no_grad()
-def field(net, cars=6, names=None, races=65, seconds=75, laps=0, spread=0.03, seed=77, planned=True, record=False, air=None, say=0, stop=0, save=None, **kw):
+def field(net, cars=6, names=None, races=65, seconds=75, laps=0, spread=0.03, seed=77, planned=True, record=False, air=None, say=0, stop=0, save=None, weave_rule=True, **kw):
     """Races with more cars, each up to `spread` better or worse than standard, in random order.
     laps > 0: from a standing start on the grid, over that many laps. Otherwise `seconds` long from a random
     place on the circuit. A car that leaves the track or is in a heavy crash is out; the others carry on.
@@ -242,9 +284,12 @@ def field(net, cars=6, names=None, races=65, seconds=75, laps=0, spread=0.03, se
     sim = Race(names, races, cars, "cuda", seed=seed, spread=spread, alone=0.0, **({"air": air} if air else {}))
     E, M = races, cars
     L = (sim.len * sim.ds)[sim.track]
+    half = weave_rule == "half"                     # the rule in even races only, to compare on the same circuits at once
+    sim.rule[:] = (torch.arange(sim.n, device=sim.dev) // cars % 2 == 0) if half else bool(weave_rule)
     if laps:
         sim.grid(drs_lap=1 if laps == 1 else 2)
         seconds = stop or laps * 130
+    racing_line(net, sim)
     plan = Planner(sim, net, tuple(range(M)) if planned else (), **kw)
     z = lambda: torch.zeros(E, device=sim.dev)  # noqa: E731
     c, rows, events = {k: z() for k in ("passes", "lap1_passes", "drs_passes", "touches", "off", "pushed_off", "crashed", "three_wide")}, [], []
@@ -297,10 +342,15 @@ def field(net, cars=6, names=None, races=65, seconds=75, laps=0, spread=0.03, se
                 break
         if say and step % say == 0:
             print(f"{step * sim.DT:.0f} s", {k: round(float(v.mean()), 2) for k, v in c.items()}, flush=True)
-    out = {k: round(float(v.mean()), 3) for k, v in c.items()}
     if save and os.path.exists(save):
         os.remove(save)
-    out["cars_finishing"] = round(float((~finish.isnan() if laps else ~sim.out).float().mean()), 3)
+    c["weaving"] = sim.weave.view(E, M).sum(1)
+    c["cars_finishing"] = (~finish.isnan() if laps else ~sim.out).float().view(E, M).mean(1)
+    if half:
+        even = torch.arange(E, device=sim.dev) % 2 == 0
+        out = {name: {k: round(float(v[m].mean()), 3) for k, v in c.items()} for name, m in (("rule", even), ("no_rule", ~even))}
+    else:
+        out = {k: round(float(v.mean()), 3) for k, v in c.items()}
     sim.finish, sim.grid_place = finish, grid
     return (out, events, sim, torch.stack(rows).numpy()) if record else (out, events)
 

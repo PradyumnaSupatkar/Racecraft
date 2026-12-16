@@ -1,0 +1,18 @@
+rule {'passes': 3.046, 'lap1_passes': 3.046, 'drs_passes': 0.038, 'touches': 1.262, 'off': 0.223, 'pushed_off': 0.069, 'crashed': 0.046, 'three_wide': 1.493, 'weaving': 1.108, 'cars_finishing': 0.0}
+no_rule {'passes': 2.8, 'lap1_passes': 2.8, 'drs_passes': 0.023, 'touches': 1.377, 'off': 0.262, 'pushed_off': 0.054, 'crashed': 0.077, 'three_wide': 1.358, 'weaving': 2.754, 'cars_finishing': 0.0}
+('brake', False) 54
+('brake', True) 79
+('crash', False, 'free', 'hit') 5
+('crash', False, 'free', 'paid') 5
+('crash', True, 'free', 'hit') 3
+('crash', True, 'free', 'paid') 3
+('fault', False, 'free', '') 52
+('fault', False, 'free', 'braking') 124
+('fault', False, 'held', '') 1
+('fault', False, 'held', 'braking') 2
+('fault', True, 'free', '') 58
+('fault', True, 'free', 'braking') 103
+('fault', True, 'held', '') 3
+('third', False) 268
+('third', True) 47
+743s

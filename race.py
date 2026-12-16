@@ -11,6 +11,15 @@ DRS, as in F1 from 2011 to 2025. A car that crosses a detection point within a s
 open its rear wing in the zone that follows, until it brakes. Not on the first lap of a race from the grid, unless the
 race is only one lap long (the owner's choice: otherwise it would never be used).
 
+Defending (the owner's rule). A car defending (another car less than a second behind it, or alongside but not yet ahead, and no car
+less than a second ahead of it) may move across the
+track at most twice on a straight, and not at all while braking. Moves are measured from the car's own
+racing line (`line`, where the driver goes when alone; set by the planner), so following it is free: a move
+is getting more than MOVE m further from it, or coming back towards it by that much. The planner keeps the
+rule: a defender that has used its two moves, or is braking (`must`), keeps the part of the road it chose
+and does not choose again until the next corner. The counts here measure how well that works. The count starts again in each corner. Once a car has used its moves, or brakes, its line is held
+until the next corner or until nobody is close behind.
+
 Contact. Cars are 5.4 x 2.0 m boxes. A touch is a mostly inelastic bump that changes speed and
 direction; there is no damage, but a hit at more than CRASH m/s ends the race for both.
 
@@ -33,6 +42,8 @@ from sim import RACE_CAR, Sim
 
 LENGTH, WIDTH = 5.4, 2.0      # m
 BOUNCE = 0.2                  # share of the closing speed that comes back
+MOVE = 1.0                    # m sideways that make a move
+BEND = 1 / 400                # 1/m: tighter than this is a corner, where moves are free again
 CRASH = 10.0                  # m/s of closing speed that ends the race
 PUSHED = 1.5                  # s
 SEE = 200.0                   # m, how far ahead and behind a driver sees other cars
@@ -68,6 +79,15 @@ class Race(Sim):
         self.by = torch.arange(self.n, device=self.dev)
         self.pay, self.hit = z(self.n), z(self.n)
         self.out = torch.zeros(self.n, dtype=torch.bool, device=self.dev)
+        self.anchor, self.mdir, self.moves = z(self.n), z(self.n), z(self.n)       # where the line was, last move's direction, moves so far
+        self.lock = z(self.n) + float("nan")            # how far from its racing line a car must stay, or nan
+        self.line = torch.zeros_like(self.wl)           # the racing line, m left of the centre line
+        self.ldir = z(self.n)
+        self.braking = torch.zeros(self.n, dtype=torch.bool, device=self.dev)
+        self.must = torch.zeros(self.n, dtype=torch.bool, device=self.dev)
+        self.strayed = torch.zeros(self.n, dtype=torch.bool, device=self.dev)
+        self.weave = z(self.n)                          # moves the rule forbids: a third one on a straight, or one under braking
+        self.rule = torch.ones(self.n, dtype=torch.bool, device=self.dev)     # False: count forbidden moves, but do not stop them
         # DRS zones per circuit: detection point, start, length (m); unused places never match
         k = max([len(x) for x in Z] + [1])
         self.zones = torch.tensor([[*x, *[(-1e9, -1e9, 0.0)] * (k - len(x))] for x in Z], dtype=torch.float32, device=self.dev)
@@ -109,6 +129,9 @@ class Race(Sim):
         self.prg = torch.where(mm, place.flatten(), self.prg)
         self.wrong = torch.where(mm, torch.zeros_like(self.wrong), self.wrong)
         self.out = self.out & ~mm
+        for k in ("moves", "mdir", "weave"):
+            setattr(self, k, torch.where(mm, torch.zeros_like(self.moves), getattr(self, k)))
+        self.anchor, self.lock = torch.where(mm, self.e - self.line[self.at(self.s)], self.anchor), torch.where(mm, torch.nan, self.lock)
         self.right, self.hold = self.right & ~mm[:, None], torch.where(mm, torch.zeros_like(self.hold), self.hold)
         self.drs_from = torch.where(mm, torch.full_like(self.drs_from, -1e9), self.drs_from)
         P = self.prg.view(E, M)
@@ -132,6 +155,9 @@ class Race(Sim):
         self.hold = torch.where(mm, 0.15 + 0.2 * r(self.n), self.hold)
         self.drs_from = torch.where(mm, L * (drs_lap - 1), self.drs_from)
         self.place = place
+        for k in ("moves", "mdir", "weave"):
+            setattr(self, k, torch.where(mm, torch.zeros_like(self.moves), getattr(self, k)))
+        self.anchor, self.lock = torch.where(mm, self.e - self.line[self.at(self.s)], self.anchor), torch.where(mm, torch.nan, self.lock)
         P = self.prg.view(E, M)
         self.order = torch.where(m[:, None, None], (P[:, None] > P[:, :, None]).float(), self.order)
 
@@ -154,6 +180,37 @@ class Race(Sim):
         ahead = torch.where(g > 0, g, 1e6).amin(2).flatten()
         close = (ahead < DRS_GAP * self.v) & (self.prg >= self.drs_from)
         self.right = torch.where(cross, close[:, None], self.right)
+
+    def defending(self, pedal):
+        """Count moves on straights by cars with another car less than a second behind, and set who must hold its line."""
+        g = self.gaps()
+        second = self.v.view(self.E, self.M)[:, :, None].clamp(min=10)
+        behind = ((g < -0.5) & (g > -second)).any(2).flatten()
+        ahead = ((g > LENGTH) & (g < second)).any(2).flatten()             # attacking the car ahead: its moves are free
+        behind = behind & ~ahead
+        i = self.at(self.s)
+        corner = self.kpeak[i, 0] > BEND
+        x = self.e - self.line[i]                                            # from its racing line
+        d = x - self.anchor
+        turn = (d * self.mdir < -MOVE) | ((self.mdir == 0) & (d.abs() > MOVE))     # a new move: across, or the other way
+        on = behind & ~corner & ~self.out
+        self.on = on
+        self.moves = torch.where(corner, 0.0, self.moves + (turn & on).float())
+        self.weave = self.weave + (turn & on & (self.moves > 2)).float()
+        self.mdir = torch.where(corner, 0.0, torch.where(turn, torch.sign(d), self.mdir))
+        further = d * self.mdir > 0                                          # still going the same way
+        self.anchor = torch.where(corner | turn | further | ~behind, x, self.anchor)
+        self.braking = pedal < -0.05
+        must = on & ((self.moves >= 2) | self.braking)
+        self.must = must & self.rule
+        held = ~self.lock.isnan()
+        # after two moves it may finish the second, but not come back; while braking it may not move at all
+        self.ldir = torch.where(self.braking, 0.0, self.mdir)
+        on_way = held & ((x - self.lock) * self.ldir > 0)
+        self.lock = torch.where(must, torch.where(held & ~on_way, self.lock, x), torch.nan)
+        strayed = (x - self.lock).abs() > MOVE                          # nan compares False
+        self.weave = self.weave + (strayed & ~self.strayed & self.braking).float()      # a move under braking, counted once
+        self.strayed = strayed
 
     def gaps(self):
         """Metres along the track from the row car to the column car, the short way round."""
@@ -261,6 +318,7 @@ class Race(Sim):
         prog, off = prog * ~self.out, off & ~self.out
         self.prg = self.prg + prog
         self.detect(before)
+        self.defending(act.clamp(-1, 1)[:, 1])
         self.pushed = off & (self.wrong > 0)
         self.crash = (self.hit.view(E, M) > CRASH).any(1)
         P = self.prg.view(E, M)

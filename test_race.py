@@ -187,6 +187,26 @@ def test_hills_slow_the_climb():
         assert 0.3 < v[False] - v[True] < 2.5, v
 
 
+def test_moves_are_counted_and_the_planner_keeps_the_line():
+    from planner import Planner, load_solo, drive
+    net = load_solo(device="cpu")
+    r = duel((0, 0, 70, 0), (40, 0, 70, 0), s=10.0)                 # car 1 ahead on the straight, car 0 0.6 s behind
+    r.rule[:] = False
+    for w in (3.0, -3.0, 3.0):                                      # three moves, with the rule off: counted, not stopped
+        for _ in range(20):
+            r.step(drive(net, r, torch.tensor([-50.0, w - 0.5]), torch.tensor([50.0, w + 0.5]), torch.ones(2)))
+    assert int(r.moves[1]) == 3 and float(r.weave[1]) == 1 and int(r.moves[0]) == 0, (r.moves, r.weave)
+    r = duel((0, 0, 70, 0), (40, 0, 70, 0), s=10.0)
+    plan = Planner(r, net, seats=(0, 1))
+    for _ in range(5):
+        r.step(plan.act())
+    r.moves[1], r.must[1] = 2, True                                 # car 1 has used its moves
+    lo, hi, choice = plan.lo.clone(), plan.hi.clone(), plan.choice.clone()
+    for _ in range(4):
+        plan.act()
+    assert float(plan.lo[1]) == float(lo[1]) and float(plan.hi[1]) == float(hi[1]) and int(plan.choice[1]) == int(choice[1])
+
+
 def test_pass_is_counted_once():
     r = duel((0, 1.6, 66, 0), (12, -1.6, 55, 0))
     n = torch.zeros(2, 2)
