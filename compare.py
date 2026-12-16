@@ -1,0 +1,162 @@
+"""Where the simulated drivers overtake, against where real drivers do. The method is fixed in reports/compare_method.md.
+
+  python compare.py corners      the corners of each circuit (from our maps only)
+  python compare.py sim          the simulated races: runs/compare_sim.json (about 35 minutes on the GPU)
+  python compare.py              the comparison: reports/compare.json
+"""
+from __future__ import annotations
+
+import json
+import os
+import sys
+
+import numpy as np
+
+import tracks
+
+MAIN = ["Austin", "Budapest", "MexicoCity", "Montreal", "Monza", "Sakhir", "Shanghai", "Spa", "Spielberg", "Zandvoort"]
+CHANGED = ["Melbourne", "YasMarina", "Catalunya"]
+RADIUS, JOIN, REACH, FEWEST = 150.0, 100.0, 400.0, 15
+SIM = "runs/compare_sim.json"
+
+
+def corners(name):
+    """Places (m) of the corners of a circuit, their start and end, and the straight before each."""
+    t = tracks.load(name)
+    k, ds = np.abs(np.asarray(t["k"])), float(t["ds"])
+    n = len(k)
+    tight = k > 1 / RADIUS
+    runs, i = [], 0
+    start = int(np.argmin(tight)) if tight.any() else 0          # begin on a straight so that no run is cut at the line
+    idx = (np.arange(n) + start) % n
+    while i < n:
+        if tight[idx[i]]:
+            j = i
+            while j < n and tight[idx[j]]:
+                j += 1
+            runs.append([i, j - 1])
+            i = j
+        else:
+            i += 1
+    joined = []
+    for a, b in runs:
+        if joined and (a - joined[-1][1]) * ds < JOIN:
+            joined[-1][1] = b
+        else:
+            joined.append([a, b])
+    out = []
+    for a, b in joined:
+        seg = idx[a:b + 1]
+        apex = int(seg[np.argmax(k[seg])])
+        out.append({"apex": apex * ds, "start": int(idx[a]) * ds, "end": int(idx[b]) * ds})
+    out.sort(key=lambda c: c["apex"])
+    L = n * ds
+    for m, c in enumerate(out):
+        prev = out[m - 1]
+        c["straight"] = (c["start"] - prev["end"]) % L
+    return out, L
+
+
+def share(places, cs, L):
+    """Share of passes at each corner (the next corner after the place), and the last bucket for passes on a straight."""
+    apex = np.array([c["apex"] for c in cs])
+    h = np.zeros(len(cs) + 1)
+    for s in places:
+        d = (apex - s) % L
+        j = int(np.argmin(d))
+        h[j if d[j] <= REACH else len(cs)] += 1
+    return h / max(h.sum(), 1)
+
+
+def tvd(p, q):
+    return 0.5 * float(np.abs(p - q).sum())
+
+
+def rules(cs):
+    even = np.r_[np.ones(len(cs)) / len(cs), 0.0]
+    st = np.array([c["straight"] for c in cs])
+    return even, np.r_[st / st.sum(), 0.0]
+
+
+def run_sim():
+    from planner import field, load_solo
+    from race import MEASURED
+    names = MAIN + CHANGED
+    net = load_solo()
+    out, ev = field(net, 6, names=names, races=20 * len(names), laps=0, seconds=120, seed=4242, air=MEASURED, weave_rule=True,
+                    say=200, save="runs/compare_sim.pt")
+    with open(SIM, "w") as f:
+        json.dump({"totals": out, "events": ev}, f)
+
+
+def main():
+    real = json.load(open("reports/real_passes.json"))
+    sim = json.load(open(SIM))
+    rng = np.random.default_rng(0)
+    res, per = {}, {}
+    for name in MAIN + CHANGED:
+        cs, L = corners(name)
+        races = [[p["s"] for p in v["passes"] if p["lap"] > 1 and not p.get("wet") and p.get("s") is not None]
+                 for v in real.values() if v["circuit"] == name]
+        rp = [s for r in races for s in r]
+        sp = [e["s"] for e in sim["events"] if e["track"] == name and e["t"] >= 10]
+        R, S = share(rp, cs, L), share(sp, cs, L)
+        even, straight = rules(cs)
+        top = int(np.argmax(R))
+        per[name] = {"corners": len(cs), "real_passes": len(rp), "real_races": len(races), "sim_passes": len(sp),
+                     "dist_sim": round(tvd(S, R), 3), "dist_even": round(tvd(even, R), 3), "dist_straights": round(tvd(straight, R), 3),
+                     "real_top_in_sim_top2": bool(top in np.argsort(-S)[:2]), "real_share": R.round(3).tolist(), "sim_share": S.round(3).tolist(),
+                     "apex_m": [round(c["apex"]) for c in cs], "main": name in MAIN and len(rp) >= FEWEST}
+        res[name] = (races, cs, L, S, even, straight)
+    main_set = [n for n in MAIN if per[n]["main"]]
+
+    def score(sample):
+        a, b, c = [], [], []
+        for n in main_set:
+            races, cs, L, S, even, straight = res[n]
+            R = share([s for r in sample[n] for s in r], cs, L)
+            a.append(tvd(S, R)); b.append(tvd(even, R)); c.append(tvd(straight, R))
+        return np.mean(a), np.mean(b), np.mean(c)
+
+    base = score({n: res[n][0] for n in main_set})
+    diffs = []
+    for _ in range(2000):
+        sample = {n: [res[n][0][i] for i in rng.integers(0, len(res[n][0]), len(res[n][0]))] for n in main_set}
+        a, b, c = score(sample)
+        diffs.append(a - min(b, c))
+    lo, hi = np.percentile(diffs, [2.5, 97.5])
+    from scipy.stats import spearmanr
+    minutes = 20 * (120 - 10) / 60
+    rate_sim = [per[n]["sim_passes"] / minutes for n in MAIN]
+    rate_real = [per[n]["real_passes"] / max(per[n]["real_races"], 1) for n in MAIN]
+    rho = spearmanr(rate_sim, rate_real)
+    lap1 = {}
+    for v in real.values():
+        x = lap1.setdefault(v["circuit"], [])
+        x.append(sum(1 for p in v["passes"] if p["lap"] <= 1 and not p.get("wet")))
+    out = {"main_circuits": main_set,
+           "mean_distance": {"simulator": round(base[0], 3), "even": round(base[1], 3), "straights": round(base[2], 3)},
+           "simulator_minus_better_rule": round(base[0] - min(base[1], base[2]), 3), "interval_95": [round(lo, 3), round(hi, 3)],
+           "simulator_better": bool(hi < 0),
+           "real_top_corner_in_sim_top2": sum(per[n]["real_top_in_sim_top2"] for n in main_set),
+           "spearman_rate_across_main_circuits": [round(float(rho.statistic), 3), round(float(rho.pvalue), 3)],
+           "first_lap_real_passes_per_race": {k: round(float(np.mean(v)), 1) for k, v in lap1.items()},
+           "per_circuit": per, "sim_totals": sim["totals"]}
+    with open("reports/compare.json", "w") as f:
+        json.dump(out, f, indent=1)
+    print(json.dumps({k: v for k, v in out.items() if k != "per_circuit"}, indent=1))
+    for n in MAIN + CHANGED:
+        p = per[n]
+        print(f"{n:11s} corners {p['corners']:2d} real {p['real_passes']:3d} sim {p['sim_passes']:4d}  dist sim {p['dist_sim']:.2f} "
+              f"even {p['dist_even']:.2f} straights {p['dist_straights']:.2f}  top in sim top 2: {p['real_top_in_sim_top2']}")
+
+
+if __name__ == "__main__":
+    if sys.argv[1:] == ["corners"]:
+        for n in MAIN + CHANGED:
+            cs, L = corners(n)
+            print(f"{n:11s} {len(cs):2d} corners, lap {L:.0f} m: " + " ".join(f"{c['apex']:.0f}({c['straight']:.0f})" for c in cs))
+    elif sys.argv[1:] == ["sim"]:
+        run_sim()
+    else:
+        main()

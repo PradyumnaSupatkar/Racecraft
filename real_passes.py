@@ -6,7 +6,8 @@ What counts as an overtake (the owner's definition, fixed before looking at any 
 car A was behind car B at one timing point and ahead of it at the next, with both cars still running.
 Not counted: a pass where either car is in or near the pit lane (from its pit entry until the end of its
 out lap), passes while the safety car or the virtual safety car is out, passes on a lapped car and
-places gained because a car retired. Passes on the first lap are kept apart.
+places gained because a car retired. Passes on the first lap are kept apart. Passes where either car is on
+intermediate or wet tyres are marked "wet": our simulator knows only dry roads.
 
 Every pass found in the timing feed after the first lap is then checked on track: from the positions of both
 cars (OpenF1 location, about 4 a second) laid over our circuit map, A must really come from behind B to ahead
@@ -81,12 +82,28 @@ def passes(s):
     span = neutral(rc)
     # lap of each car at any time; pit spans: from the end of the in-lap's last sector to the end of the out lap
     lapt = {d: g.sort_values("lap_number") for d, g in laps.groupby("driver_number")}
+    lapt = {d: g[g.date_start.notna()] for d, g in lapt.items()}
     def lap_at(d, t):
         g = lapt.get(d)
-        if g is None:
+        if g is None or g.empty:
             return np.nan
-        k = np.searchsorted(g.date_start.dropna().values, np.datetime64(t.tz_convert(None)))
-        return float(g.lap_number.iloc[max(k - 1, 0)]) if k else 0.0
+        k = np.searchsorted(g.date_start.values, np.datetime64(t.tz_convert(None)))
+        return float(g.lap_number.iloc[k - 1]) if k else 0.0
+    def laps_done(d, t):
+        """Laps covered, with the fraction of the current one: two cars side by side at the line are about level."""
+        g = lapt.get(d)
+        if g is None or g.empty:
+            return np.nan
+        k = np.searchsorted(g.date_start.values, np.datetime64(t.tz_convert(None)))
+        if not k:
+            return 0.0
+        r = g.iloc[k - 1]
+        dur = r.lap_duration if pd.notna(r.lap_duration) else 100.0
+        return float(r.lap_number) - 1 + min(max((t - r.date_start).total_seconds() / dur, 0.0), 1.0)
+    tyres = frame("stints", s)
+    def wet(d, lap):
+        g = tyres[(tyres.driver_number == d) & (tyres.lap_start <= lap) & (tyres.lap_end >= lap)] if not tyres.empty else tyres
+        return bool(len(g)) and str(g.compound.iloc[0]).upper() in ("INTERMEDIATE", "WET")
     pits = []
     for r in pit.itertuples():
         g = lapt.get(r.driver_number)
@@ -125,12 +142,13 @@ def passes(s):
                 if lost.empty:
                     continue
                 rec = {"race": s["session_key"], "year": s["year"], "date": str(t), "by": d, "of": b, "lap": lap_at(d, t)}
+                rec["wet"] = wet(d, rec["lap"]) or wet(b, rec["lap"])
                 reason = None
                 if any(a <= t <= e for a, e in span):
                     reason = "safety car or red flag"
                 elif any(x in (d, b) and a <= t <= e for x, a, e in pits):
                     reason = "pit lane"
-                elif abs(lap_at(d, t) - lap_at(b, t)) >= 1:
+                elif abs(laps_done(d, t) - laps_done(b, t)) > 0.5:
                     reason = "lapped car"
                 elif finish.get(b, most) < most - 1 and last.get(b, t) - t < pd.Timedelta(seconds=150):
                     reason = "retiring car"
@@ -160,7 +178,7 @@ def passes(s):
     for a in cross:
         for b in cross:
             if a != b and a in grid and b in grid and grid[a] > grid[b] and cross[a] < cross[b]:
-                first.append({"race": s["session_key"], "year": s["year"], "date": str(cross[a]), "by": int(a), "of": int(b), "lap": 1.0, "grid": [int(grid[a]), int(grid[b])]})
+                first.append({"race": s["session_key"], "year": s["year"], "date": str(cross[a]), "by": int(a), "of": int(b), "lap": 1.0, "grid": [int(grid[a]), int(grid[b])], "wet": wet(a, 1) or wet(b, 1)})
     why["first lap: cars that did not finish it, or pitted"] = len(grid) - len(cross)
     found = first + found
     return found, why
