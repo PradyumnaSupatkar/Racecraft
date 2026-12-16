@@ -97,6 +97,8 @@ class Planner:
 
     def __init__(self, sim: Race, net, seats=(0,), rel=0.5, stick=0.05, margin=0.9, tail=1.5, horizon=HORIZON, close=0.6, defend=True, firm=True, care=3.0):
         self.sim, self.net, self.seats, self.rel, self.stick, self.margin = sim, net, seats, rel, stick, margin
+        if not bool(sim.line.any()):
+            racing_line(net, sim)                       # where each car's moves are measured from (the no-weaving rule)
         self.tail, self.horizon, self.close, self.defend, self.firm, self.care = tail, horizon, close, defend, firm, care
         E, M, K = sim.E, sim.M, len(OPTIONS)
         self.K, self.t = K, 0
@@ -289,7 +291,6 @@ def field(net, cars=6, names=None, races=65, seconds=75, laps=0, spread=0.03, se
     if laps:
         sim.grid(drs_lap=1 if laps == 1 else 2)
         seconds = stop or laps * 130
-    racing_line(net, sim)
     plan = Planner(sim, net, tuple(range(M)) if planned else (), **kw)
     z = lambda: torch.zeros(E, device=sim.dev)  # noqa: E731
     c, rows, events = {k: z() for k in ("passes", "lap1_passes", "drs_passes", "touches", "off", "pushed_off", "crashed", "three_wide")}, [], []

@@ -16,7 +16,7 @@ import tracks
 from export import OUT, car_doc
 from live import write
 from planner import Planner, field, load_solo
-from race import Race
+from race import SHOW, Race
 
 PER, SECONDS, EDGE = 24, 75, 0.05
 LAPS, LIGHTS = 1, 6.0      # laps from the grid; s of waiting for the lights in the recording
@@ -25,7 +25,7 @@ LAPS, LIGHTS = 1, 6.0      # laps from the grid; s of waiting for the lights in 
 @torch.no_grad()
 def main(firm=True):
     names = tracks.TRAIN          # the test circuits stay out until the method is final
-    sim = Race(names, PER * len(names), 2, "cuda", seed=2026, spread=0.0, alone=0.0)
+    sim = Race(names, PER * len(names), 2, "cuda", seed=2026, spread=0.0, alone=0.0, air=SHOW)
     sim.pace[::2] = 1 + EDGE
     E = sim.E
     # keep only starts with the better car behind: swap the two cars where it is ahead
@@ -71,7 +71,7 @@ def main(firm=True):
 def group(cars=6, per=5, firm=True):
     """One race per circuit with more cars, over LAPS laps from the grid: of several starts, the one with the most passes in which everybody finishes."""
     names = tracks.TRAIN
-    out, events, sim, X = field(load_solo(), cars, names, per * len(names), laps=LAPS, seed=2026, record=True, firm=firm, say=100, save=f"runs/grid{cars}_{firm}.pt")
+    out, events, sim, X = field(load_solo(), cars, names, per * len(names), laps=LAPS, seed=2026, record=True, firm=firm, air=SHOW, say=100, save=f"runs/grid{cars}_{firm}.pt")
     print(cars, "cars", out, flush=True)
     if firm:            # the numbers over all the races, not only the one shown
         by = lambda k: dict(sorted(Counter(e[k] for e in events).items(), key=lambda x: -x[1] if k == "track" else x[0]))  # noqa: E731

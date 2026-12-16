@@ -58,6 +58,12 @@ class Air:
     drs: float = 0.146        # drag lost with the rear wing open
 
 
+# The values above were fitted to real 2024 speeds (fit_air.py) and are kept for the comparison with real overtakes.
+# SHOW is the owner's choice for the races in the viewer: DRS and slipstream stronger than real, for more overtaking.
+# Dirty air is unchanged.
+MEASURED = Air()
+SHOW = Air(tow=0.15, tow_len=120.0, drs=0.22)
+
 DRS_GAP = 1.0                 # s
 
 

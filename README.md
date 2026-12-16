@@ -164,7 +164,21 @@ driver fights it. Measured on 260 races, the first 40 s, half with the rule:
 
 `reports/weaving_check.txt`.
 
-**Races in the viewer** (with the no-weaving rule): 65 races, five per circuit, one lap from the grid, DRS from the
+**Stronger DRS and slipstream for the races in the viewer** (the owner's choice, for more overtaking). The measured
+values above stay for the comparison with real overtakes; the viewer's races use `SHOW` in `race.py`: DRS cuts
+22% of the drag instead of 14.6% (about +28 km/h instead of +18 at the end of a straight), and the slipstream
+is nearly twice as strong and reaches further (about +11 km/h right behind instead of +5). Dirty air is unchanged.
+Two cars, one 5% better, 520 one-minute races (`reports/duel_show.json`):
+
+| | Got past | Passed back | At-fault touches | Heavy crashes |
+|---|---|---|---|---|
+| Measured, before the no-weaving rule | 28% | 1.5% | 1.2% | 0.2% |
+| Measured, with the rule | 54% | 3.3% | 1.3% | 0% |
+| Stronger, with the rule | 68% | 11% | 1.2% | 0% |
+
+Most of the gain comes from the no-weaving rule: a defender that may not block freely is passed far more often.
+
+**Races in the viewer** (with the no-weaving rule, measured DRS and slipstream): 65 races, five per circuit, one lap from the grid, DRS from the
 first detection point. Per race: 3.6 overtakes, 1.6 at-fault touches, 0.06 cars in a heavy crash,
 94% of cars finish. `reports/grid6.json`.
 
