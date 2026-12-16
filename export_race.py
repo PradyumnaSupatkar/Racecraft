@@ -68,7 +68,7 @@ def main(firm=True):
     write(os.path.join("..", folder, "index.json"), index)
 
 
-def group(cars=6, per=10, firm=True):
+def group(cars=6, per=5, firm=True):
     """One race per circuit with more cars, over LAPS laps from the grid: of several starts, the one with the most passes in which everybody finishes."""
     names = tracks.TRAIN
     out, events, sim, X = field(load_solo(), cars, names, per * len(names), laps=LAPS, seed=2026, record=True, firm=firm, say=100, save=f"runs/grid{cars}_{firm}.pt")

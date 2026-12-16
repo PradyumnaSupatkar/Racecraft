@@ -147,7 +147,28 @@ test on the three unseen circuits (3 of 3 clean laps, `reports/test_solo5.txt`).
 two-column grid in random order; no brake testing. The last one fixed most of the heavy crashes in packs: cars
 in front had been braking on the straight with another car 10 m behind.
 
-**Races:** 130 races of six equal drivers, cars up to 3% better or worse, three laps from the grid.
+**No weaving** (added after watching a race at Spa, where the leader weaved down the straight). A car defending
+its place, with another car less than a second behind and none less than a second ahead, may move across the
+track at most twice on a straight and not at all under braking; the count starts again at the next corner. Moves
+are measured from the car's own racing line, so following it is free. The rule is kept where cars choose their
+line: once a defender has used its moves, or brakes, it keeps the part of the road it chose. A first try that
+held the car in place by force made things worse (more moves under braking, more crashes), because the trained
+driver fights it. Measured on 260 races, the first 40 s, half with the rule:
+
+| Per race | Without | With the rule |
+|---|---|---|
+| Third moves on a straight (all races) | 268 | 47 |
+| Overtakes | 2.8 | 3.0 |
+| At-fault touches | 1.38 | 1.26 |
+| Cars in a heavy crash | 0.08 | 0.05 |
+
+`reports/weaving_check.txt`.
+
+**Races in the viewer** (with the no-weaving rule): 65 races, five per circuit, one lap from the grid, DRS from the
+first detection point. Per race: 3.6 overtakes, 1.6 at-fault touches, 0.06 cars in a heavy crash,
+94% of cars finish. `reports/grid6.json`.
+
+**Races** (before the no-weaving rule): 130 races of six equal drivers, cars up to 3% better or worse, three laps from the grid.
 
 | Per race | |
 |---|---|
@@ -160,9 +181,12 @@ After the first lap the most overtakes are at Austin, Sakhir and Montreal (22, 1
 Zandvoort, Budapest (none) and Catalunya (2). That is ten races per circuit, so small differences mean little.
 A two-car check (520 one-minute races): a 5% better car gets past a firm rival in 28% of them, against 7% before DRS.
 
-**Known weak spot:** Monza's first chicane. Cars ran off in every one of the ten races there.
+**Known weak spot:** Monza's first chicane. Cars ran off in every one of the ten races there. The cause: a car
+told to keep to one half of the road shows the driver a road 4.3 m wide, narrower than any it learned on, and
+at the chicane it runs off. Giving every car the whole road into tight corners halved the run-offs at Monza, but
+made every other circuit worse (fewer overtakes, three times the crashes), so it was not kept.
 
-Numbers: `reports/grid6.json`, `reports/duel_firm_drs.json`, `reports/real_tracks.json`, `reports/real_air.json`.
+Numbers: `reports/grid6_3laps.json`, `reports/duel_firm_drs.json`, `reports/real_tracks.json`, `reports/real_air.json`.
 
 ## Run it
 

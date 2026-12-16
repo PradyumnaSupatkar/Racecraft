@@ -301,7 +301,7 @@ async function load(name) {
   $("note").textContent = d.held_out
     ? "This circuit was kept out of training: the driver has never seen it."
     : "The same driver at five points of its training. Nobody showed it how to drive.";
-  if (race?.field) $("note").textContent = `${race.laps} laps from the grid, equal drivers in cars up to 3% better or worse. ${race.passes} overtakes${race.out ? `, ${race.out} out` : ""}. Picked as the liveliest of ${race.starts} races here.`;
+  if (race?.field) $("note").textContent = `${race.laps === 1 ? "One lap" : `${race.laps} laps`} from the grid, equal drivers in cars up to 3% better or worse. ${race.passes} overtakes${race.out ? `, ${race.out} out` : ""}. Picked as the liveliest of ${race.starts} races here.`;
   else if (race) $("note").textContent = `${race.passed_at ? `The chasing car gets past after ${Math.round(race.passed_at)} seconds.` : "No pass in this one."} From ${race.starts} starts here, it got past in ${race.passes}.`;
   showStatus();
   drawMap();
