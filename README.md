@@ -1,6 +1,31 @@
 # Racecraft
 
-An AI that taught itself to drive, and a planner that makes it race, on maps of real circuits. Work in progress.
+An AI that taught itself to drive, and a planner that makes it race, on maps of real circuits, compared with
+where real F1 drivers overtake.
+
+**See it:** [pradyumnasupatkar.github.io/Racecraft](https://pradyumnasupatkar.github.io/Racecraft/), a 3D viewer
+that runs in the browser: the driver learning, duels, six-car races from the grid, and real against simulated
+overtaking places on every circuit.
+
+## In short
+
+- **It learned to drive by itself.** One driver (PPO, about 118 million practice steps, about 20 minutes on a laptop
+  RTX 3050) laps 13 real circuits and was never shown a racing line. On three circuits it never saw in training it
+  drove 3 clean laps out of 3, 1.6% faster than a computed reference line in the same physics. (A first version
+had memorised its circuits and failed there, so this is a second look at the same three, not a fresh test.)
+- **Racing is planned, not learned.** Every 0.2 s each car plays out 14 options (stay left, brake early, ...) for
+  3 seconds in the simulator and takes the best. Against the same driver racing blind to its rivals, that cut
+  at-fault touches from 3.0 per race to 0.002.
+- **It overtakes where real drivers do, better than rules of thumb.** 38 real races (2023 to 2025, public
+  timing data) give the places of real overtakes, with pit stops, safety cars and lapped cars removed. The test was
+  written down and committed before it was run, and run once. Simulated and real shares of overtakes per corner
+  differ by 0.35 (0 = the same, 1 = no overlap), against 0.49 for the better rule of thumb (95% interval for
+  the difference: 0.11 to 0.19).
+- **What it does not get right:** how many overtakes each circuit has (rank correlation with real rates 0.16).
+
+**Built with:** a physics simulator written in PyTorch that runs thousands of cars at once on the GPU (hills, grip,
+slipstream, dirty air and DRS fitted to real 2024 speeds), PPO for driving, a planner for racing, and three.js
+for the viewer.
 
 **The question:** if AI drivers are told only the rules of racing, and never shown a real race, do they
 overtake at the same corners as real F1 drivers? And what happens to overtaking without slipstream or dirty air?
