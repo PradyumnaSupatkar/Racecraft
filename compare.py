@@ -4,6 +4,8 @@
   python compare.py sim          the simulated races: runs/compare_sim.json (about 35 minutes on the GPU)
   python compare.py              the comparison: reports/compare.json
   python compare.py export       files for the viewer's Overtakes mode: viewer/data/compare/
+  python compare.py sim no_tow   the same races with slipstream off (also no_wash, neither); method in reports/air_method.md
+  python compare.py air          slipstream and dirty air on and off: reports/air.json
 """
 from __future__ import annotations
 
@@ -79,14 +81,20 @@ def rules(cs):
     return even, np.r_[st / st.sum(), 0.0]
 
 
-def run_sim():
+VARIANTS = {"full": {}, "no_tow": {"tow": 0.0}, "no_wash": {"wash": 0.0}, "neither": {"tow": 0.0, "wash": 0.0}}
+sim_file = lambda v: SIM if v == "full" else f"runs/compare_sim_{v}.json"  # noqa: E731
+
+
+def run_sim(v="full"):
+    from dataclasses import replace
+
     from planner import field, load_solo
     from race import MEASURED
     names = MAIN + CHANGED
     net = load_solo()
-    out, ev = field(net, 6, names=names, races=20 * len(names), laps=0, seconds=120, seed=4242, air=MEASURED, weave_rule=True,
-                    say=200, save="runs/compare_sim.pt")
-    with open(SIM, "w") as f:
+    out, ev = field(net, 6, names=names, races=20 * len(names), laps=0, seconds=120, seed=4242, air=replace(MEASURED, **VARIANTS[v]),
+                    weave_rule=True, say=200, save="runs/compare_sim.pt" if v == "full" else f"runs/compare_sim_{v}.pt")
+    with open(sim_file(v), "w") as f:
         json.dump({"totals": out, "events": ev}, f)
 
 
@@ -175,6 +183,66 @@ def export():
         json.dump({"circuits": index, "mean": rep["mean_distance"], "interval": rep["interval_95"], "top2": rep["real_top_corner_in_sim_top2"]}, f)
 
 
+def air():
+    """Slipstream and dirty air on and off (reports/air_method.md): paired bootstrap over races."""
+    real = json.load(open("reports/real_passes.json"))
+    names, R = MAIN + CHANGED, 20
+    sims = {v: json.load(open(sim_file(v))) for v in VARIANTS}
+    main_set = json.load(open("reports/compare.json"))["main_circuits"]
+    geo = {n: corners(n) for n in names}
+    reals = {n: [[p["s"] for p in v["passes"] if p["lap"] > 1 and not p.get("wet") and p.get("s") is not None]
+                 for v in real.values() if v["circuit"] == n] for n in main_set}
+    # per variant and race: the places of its passes; races are numbered the same way in every variant
+    E = R * len(names)
+    track = {}
+    for v, d in sims.items():
+        for e in d["events"]:
+            track[e["race"]] = e["track"]
+    races = {v: [[] for _ in range(E)] for v in VARIANTS}
+    for v, d in sims.items():
+        for e in d["events"]:
+            if e["t"] >= 10:
+                races[v][e["race"]].append(e["s"])
+    of = {n: [r for r in range(E) if r % len(names) == names.index(n)] for n in names}      # race r runs circuit r mod 13 (as in field)
+    assert all(track[r] == n for n in names for r in of[n] if r in track), "race numbering"
+
+    def measures(v, pick, rpick):
+        passes = sum(len(races[v][r]) for n in names for r in pick[n]) / E
+        straight = [s for n in names for r in pick[n] for s in races[v][r]]
+        on_straight = []
+        for n in names:
+            cs, L = geo[n]
+            sp = [s for r in pick[n] for s in races[v][r]]
+            if sp:
+                on_straight.append(share(sp, cs, L)[-1] * len(sp))
+        dist = np.mean([tvd(share([s for r in pick[n] for s in races[v][r]], *geo[n]), share([s for x in rpick[n] for s in x], *geo[n]))
+                        for n in main_set])
+        return passes, sum(on_straight) / max(len(straight), 1), dist
+
+    full_pick = {n: of[n] for n in names}
+    base = {v: measures(v, full_pick, reals) for v in VARIANTS}
+    rng = np.random.default_rng(0)
+    diffs = {v: [] for v in VARIANTS if v != "full"}
+    for _ in range(2000):
+        pick = {n: [of[n][i] for i in rng.integers(0, R, R)] for n in names}
+        rpick = {n: [reals[n][i] for i in rng.integers(0, len(reals[n]), len(reals[n]))] for n in main_set}
+        m = {v: measures(v, pick, rpick) for v in VARIANTS}
+        for v in diffs:
+            diffs[v].append(np.subtract(m[v], m["full"]))
+    out = {}
+    for v in VARIANTS:
+        t = sims[v]["totals"]
+        out[v] = {"air": VARIANTS[v], "passes_per_race": round(base[v][0], 2), "share_on_long_straights": round(base[v][1], 3),
+                  "distance_from_real": round(base[v][2], 3), "touches_per_race": t["touches"], "crashed_per_race": t["crashed"],
+                  "drs_passes_per_race": t["drs_passes"], "cars_finishing": t["cars_finishing"]}
+        if v in diffs:
+            lo, hi = np.percentile(np.array(diffs[v]), [2.5, 97.5], axis=0)
+            out[v]["minus_full_95"] = {k: [round(a, 3), round(b, 3)] for k, a, b in zip(("passes_per_race", "share_on_long_straights", "distance_from_real"), lo, hi)}
+    with open("reports/air.json", "w") as f:
+        json.dump(out, f, indent=1)
+    print(json.dumps(out, indent=1))
+
+
 if __name__ == "__main__":
     if sys.argv[1:] == ["corners"]:
         for n in MAIN + CHANGED:
@@ -182,7 +250,9 @@ if __name__ == "__main__":
             print(f"{n:11s} {len(cs):2d} corners, lap {L:.0f} m: " + " ".join(f"{c['apex']:.0f}({c['straight']:.0f})" for c in cs))
     elif sys.argv[1:] == ["export"]:
         export()
-    elif sys.argv[1:] == ["sim"]:
-        run_sim()
+    elif sys.argv[1:2] == ["sim"]:
+        run_sim(*sys.argv[2:3])
+    elif sys.argv[1:] == ["air"]:
+        air()
     else:
         main()
