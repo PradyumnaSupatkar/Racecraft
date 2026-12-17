@@ -1,13 +1,25 @@
+<div align="center">
+
 # Racecraft
 
-An AI that taught itself to drive, and a planner that makes it race, on maps of real circuits, compared with
-where real F1 drivers overtake.
+**An AI that taught itself to drive, and a planner that makes it race, on maps of real circuits,
+compared with where real F1 drivers overtake.**
+
+[![Open the live viewer](https://img.shields.io/badge/Live_viewer-open_in_your_browser-e0701a?style=for-the-badge)](https://pradyumnasupatkar.github.io/Racecraft/)
+
+![PyTorch](https://img.shields.io/badge/PyTorch-simulator_%2B_PPO-ee4c2c?style=flat-square&logo=pytorch&logoColor=white) ![three.js](https://img.shields.io/badge/three.js-3D_viewer-222222?style=flat-square&logo=threedotjs&logoColor=white) ![Tests written down first](https://img.shields.io/badge/tests-written_down_before_running-2f6fd0?style=flat-square) ![Data licence](https://img.shields.io/badge/data-CC_BY--NC--SA_4.0-777777?style=flat-square)
+
+<img src="docs/img/chase.jpg" alt="Chase view of a six-car AI race at Sakhir, turn 1 on the first lap" width="100%">
+
+[In Short](#in-short) · [Learning to Drive](#stage-1-learning-to-drive) · [Racing](#stage-2-racing) · [Hills and DRS](#stage-3-hills-drs-and-races-from-the-grid) · [Real Overtakes](#stage-4-do-they-overtake-where-real-drivers-do) · [Slipstream and Dirty Air](#stage-5-slipstream-and-dirty-air-switched-off) · [Run It](#run-it)
+
+</div>
 
 **See it:** [pradyumnasupatkar.github.io/Racecraft](https://pradyumnasupatkar.github.io/Racecraft/), a 3D viewer
 that runs in the browser: the driver learning, duels, six-car races from the grid, and real against simulated
 overtaking places on every circuit.
 
-## In short
+## In Short
 
 - **It learned to drive by itself.** One driver (PPO, about 118 million practice steps, about 20 minutes on a laptop
   RTX 3050) laps 13 real circuits and was never shown a racing line. On three circuits it never saw in training it
@@ -26,6 +38,21 @@ had memorised its circuits and failed there, so this is a second look at the sam
   with dirty air switched off they doubled, and with both off they rose by 41%. Where the passes happen hardly
   changed. (A second test, also written down before it was run.)
 
+<table>
+<tr>
+<td width="33%"><img src="docs/img/grid.jpg" alt="The viewer: six cars on the grid at Sakhir"></td>
+<td width="33%"><img src="docs/img/pack.jpg" alt="Six cars into turn 1 at Sakhir on lap 3"></td>
+<td width="33%"><img src="docs/img/bahrain_wide.jpg" alt="Overtakes mode at Bahrain: real against AI overtaking shares at each corner"></td>
+</tr>
+<tr>
+<td align="center"><sub>Six cars from a standing start</sub></td>
+<td align="center"><sub>Lap 3, turn 1 at Sakhir</sub></td>
+<td align="center"><sub>Where they overtake: real (orange) against AI (blue)</sub></td>
+</tr>
+</table>
+
+## How It Is Built
+
 **Built with:** a physics simulator written in PyTorch that runs thousands of cars at once on the GPU (hills, grip,
 slipstream, dirty air and DRS fitted to real 2024 speeds), PPO for driving, a planner for racing, and three.js
 for the viewer.
@@ -36,15 +63,13 @@ overtake at the same corners as real F1 drivers? And what happens to overtaking 
 **Simplifications:** a point-mass car with a grip limit, no tyre wear or fuel burn, and some circuit maps
 that predate layout changes (Melbourne, Yas Marina and the last corners of Catalunya).
 
-Circuit maps in `tracks/` come from the [TUMFTM racetrack-database](https://github.com/TUMFTM/racetrack-database)
-(LGPL-3.0, licence included). Heights, DRS zones and slipstream are derived from
-[OpenF1](https://openf1.org) data (`data/real/`, `reports/`, `viewer/data/`), CC BY-NC-SA 4.0, shared under the same licence, for non-commercial use. Unofficial project, not affiliated with Formula 1, the FIA or any team.
-
 **Physics check** (`physics_check.py`): two numbers (tyre grip and downforce) are fitted to pole times
 on six circuits. On six other circuits the simulated lap is within 2.9% of the real pole on average
 (worst: Montreal, +5.5%).
 
-## Stage 1: learning to drive
+---
+
+## Stage 1: Learning to Drive
 
 On flat roads, with the car as it is in qualifying. One policy (PPO, about 118 million practice steps, roughly 20 minutes on a laptop RTX 3050) learns from reward
 alone: progress along the track, minus a penalty for leaving it. It is never shown a racing line.
@@ -84,7 +109,9 @@ of three circuits does not see that, so the next stage needs a stricter pick.
 Reports: `reports/test_solo_run1.txt`, `reports/test_solo_run2.txt`, `reports/test_solo3_s1.txt`,
 `reports/test_solo3_s2.txt`.
 
-## Stage 2: racing
+---
+
+## Stage 2: Racing
 
 **How it works.** The driving is learned (stage 1); the racing is planned. Every 0.2 seconds each car tries
 14 options in the simulator, such as keeping left of the rival or braking early, plays each out for
@@ -148,7 +175,9 @@ Silverstone, Sao Paulo and Suzuka have not been raced. The races in the viewer a
 
 Numbers: `reports/duels.json`, `reports/field.json`, `reports/defend.json`.
 
-## Stage 3: hills, DRS and races from the grid
+---
+
+## Stage 3: Hills, DRS and Races from the Grid
 
 **Measured on real cars** (`real_tracks.py`, `real_air.py`, `fit_air.py`, from OpenF1 position and speed data).
 No overtakes were looked at for this, and the values were fixed before any will be.
@@ -240,7 +269,9 @@ made every other circuit worse (fewer overtakes, three times the crashes), so it
 
 Numbers: `reports/grid6_3laps.json`, `reports/duel_firm_drs.json`, `reports/real_tracks.json`, `reports/real_air.json`.
 
-## Stage 4: do they overtake where real drivers do?
+---
+
+## Stage 4: Do They Overtake Where Real Drivers Do?
 
 **Real overtakes** (`real_passes.py`): 38 races of 2023 to 2025 on the 13 circuits, from public timing data. An
 overtake: car A behind car B at one timing point and ahead at the next, both still running; not counted when either car
@@ -277,7 +308,20 @@ of real overtakes, blue: the AI drivers') and a dot for every single pass beside
 simulator is right (turn 1 at Bahrain, Les Combes at Spa) and where it is not (at Spa the AI does more than half of
 its passing into the last chicane; real drivers only 5%).
 
-## Stage 5: slipstream and dirty air switched off
+<table>
+<tr>
+<td width="50%"><img src="docs/img/bahrain.jpg" alt="Overtakes mode at Bahrain"></td>
+<td width="50%"><img src="docs/img/spa.jpg" alt="Overtakes mode at Spa"></td>
+</tr>
+<tr>
+<td align="center"><sub>Bahrain: turn 1 real 27%, AI 21%; turn 2 real 20%, AI 17%</sub></td>
+<td align="center"><sub>Spa: Les Combes real 37%, AI 30%; last chicane real 5%, AI 56%</sub></td>
+</tr>
+</table>
+
+---
+
+## Stage 5: Slipstream and Dirty Air Switched Off
 
 **The question:** what do slipstream (a car close behind gains speed on the straights) and dirty air (it loses grip
 in the corners) do to overtaking? **The method was committed before running** (`reports/air_method.md`): the stage 4
@@ -308,7 +352,9 @@ Against what was written down beforehand:
 Limits: the intervals cover overtakes, share and distance only; touches and crashes are plain totals. One seed and
 one run per variant. `reports/air.json`.
 
-## Run it
+---
+
+## Run It
 
 ```
 python physics_check.py          # grip and downforce against real pole times
@@ -339,3 +385,17 @@ itself. The three test circuits are left out until a driver has had its test. `r
 
 Needs Python 3.12, PyTorch, NumPy and SciPy. The trained drivers (`checkpoints/`) are not in the repository: the `train.py` lines above make them, and
 `test_race.py`, `planner.py`, `defend.py`, `compare.py sim` and `export_race.py` need `checkpoints/solo5/last.pt`.
+
+---
+
+## Data, Credits and Licences
+
+- **Circuit maps** in `tracks/` come from the [TUMFTM racetrack-database](https://github.com/TUMFTM/racetrack-database)
+  (LGPL-3.0, licence included).
+- **Heights, DRS zones, slipstream and real overtakes** are derived from [OpenF1](https://openf1.org) data
+  (`data/real/`, `reports/`, `viewer/data/`), licensed CC BY-NC-SA 4.0. This data is shared under the same licence,
+  for non-commercial use. No raw OpenF1 downloads are in the repository.
+- **The code** is separate from the data and is not covered by the data licence.
+
+<sub>Unofficial project, not affiliated with Formula 1, the FIA or any team. F1 trademarks belong to Formula One
+Licensing B.V. No logos, liveries or team branding are used.</sub>
