@@ -38,7 +38,7 @@ that predate layout changes (Melbourne, Yas Marina and the last corners of Catal
 
 Circuit maps in `tracks/` come from the [TUMFTM racetrack-database](https://github.com/TUMFTM/racetrack-database)
 (LGPL-3.0, licence included). Heights, DRS zones and slipstream are derived from
-[OpenF1](https://openf1.org) data, CC BY-NC-SA 4.0, for non-commercial use. Unofficial project, not affiliated with Formula 1, the FIA or any team.
+[OpenF1](https://openf1.org) data (`data/real/`, `reports/`, `viewer/data/`), CC BY-NC-SA 4.0, shared under the same licence, for non-commercial use. Unofficial project, not affiliated with Formula 1, the FIA or any team.
 
 **Physics check** (`physics_check.py`): two numbers (tyre grip and downforce) are fitted to pole times
 on six circuits. On six other circuits the simulated lap is within 2.9% of the real pole on average
@@ -316,7 +316,7 @@ python test_sim.py               # simulator checks
 python train.py --iters 2500 --out checkpoints/solo3
 python test_solo.py --run solo3
 python export.py --ckpt checkpoints/solo3 --stages iter10 iter30 iter60 iter250 best
-python real_tracks.py            # heights and DRS zones from OpenF1 (a few minutes, polite delays)
+python real_tracks.py            # heights and DRS zones from OpenF1 (a few minutes, polite delays; the results are in data/real already)
 python real_air.py               # real slipstream and DRS gains; then python fit_air.py
 python train.py --start checkpoints/solo3/best.pt --race --lr 2e-4 --iters 1200 --out checkpoints/solo4   # ours was stopped at 950
 python train.py --start checkpoints/solo4/last.pt --race --edge 0.4 --off 15 --lr 2e-4 --iters 1000 --out checkpoints/solo5
