@@ -245,7 +245,7 @@ What it does **not** get right, and the limits of the test:
 **In the viewer:** the Overtakes mode shows each circuit from above, with two columns at every corner (orange: share
 of real overtakes, blue: the AI drivers') and a dot for every single pass beside the road. It shows where the
 simulator is right (turn 1 at Bahrain, Les Combes at Spa) and where it is not (at Spa the AI does more than half of
-its passing into the last chicane; real drivers mostly pass before it).
+its passing into the last chicane; real drivers only 5%).
 
 ## Run it
 
