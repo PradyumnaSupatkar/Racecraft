@@ -491,6 +491,9 @@ $("scrub").oninput = (e) => { st.t = (e.target.value / 1000) * st.end; st.snap =
 for (const id of ["rate", "cam"]) $(id).onclick = (e) => { const b = e.target.closest("button"); if (!b) return; [...$(id).children].forEach((x) => x.classList.toggle("on", x === b)); if (id === "rate") st.rate = +b.dataset.v; else { st.cam = b.dataset.v; st.snap = true; } };
 addEventListener("keydown", (e) => { if (e.code === "Space" && !/BUTTON|SELECT/.test(e.target.tagName)) { e.preventDefault(); toggle(); } });
 const list = await getJson("index.json"), q = new URLSearchParams(location.search);
+// Live follows a training run on this computer; on the public site there is none, so the button is hidden
+const liveHere = await getJson("live/status.json").then(() => true, () => false);
+$("mode").querySelector('[data-v="live"]').hidden = !liveHere;
 async function mode(kind, want) {
   const live = kind === "live";
   st.live = live; st.race = kind === "race"; st.cmp = kind === "cmp";
