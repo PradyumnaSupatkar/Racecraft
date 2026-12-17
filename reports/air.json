@@ -1,0 +1,91 @@
+{
+ "full": {
+  "air": {},
+  "passes_per_race": 1.34,
+  "share_on_long_straights": 0.261,
+  "distance_from_real": 0.347,
+  "touches_per_race": 0.942,
+  "crashed_per_race": 0.054,
+  "drs_passes_per_race": 0.238,
+  "cars_finishing": 0.937
+ },
+ "no_tow": {
+  "air": {
+   "tow": 0.0
+  },
+  "passes_per_race": 0.82,
+  "share_on_long_straights": 0.25,
+  "distance_from_real": 0.422,
+  "touches_per_race": 0.681,
+  "crashed_per_race": 0.046,
+  "drs_passes_per_race": 0.104,
+  "cars_finishing": 0.957,
+  "minus_full_95": {
+   "passes_per_race": [
+    -0.6885,
+    -0.3691
+   ],
+   "share_on_long_straights": [
+    -0.074,
+    0.056
+   ],
+   "distance_from_real": [
+    -0.0,
+    0.1612
+   ]
+  }
+ },
+ "no_wash": {
+  "air": {
+   "wash": 0.0
+  },
+  "passes_per_race": 2.8,
+  "share_on_long_straights": 0.254,
+  "distance_from_real": 0.335,
+  "touches_per_race": 1.469,
+  "crashed_per_race": 0.1,
+  "drs_passes_per_race": 0.677,
+  "cars_finishing": 0.923,
+  "minus_full_95": {
+   "passes_per_race": [
+    1.2462,
+    1.6731
+   ],
+   "share_on_long_straights": [
+    -0.0494,
+    0.0397
+   ],
+   "distance_from_real": [
+    -0.0955,
+    0.0348
+   ]
+  }
+ },
+ "neither": {
+  "air": {
+   "tow": 0.0,
+   "wash": 0.0
+  },
+  "passes_per_race": 1.89,
+  "share_on_long_straights": 0.228,
+  "distance_from_real": 0.338,
+  "touches_per_race": 0.938,
+  "crashed_per_race": 0.062,
+  "drs_passes_per_race": 0.369,
+  "cars_finishing": 0.958,
+  "minus_full_95": {
+   "passes_per_race": [
+    0.3615,
+    0.7346
+   ],
+   "share_on_long_straights": [
+    -0.0851,
+    0.0197
+   ],
+   "distance_from_real": [
+    -0.0791,
+    0.05
+   ]
+  }
+ }
+}

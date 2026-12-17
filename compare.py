@@ -237,7 +237,7 @@ def air():
                   "drs_passes_per_race": t["drs_passes"], "cars_finishing": t["cars_finishing"]}
         if v in diffs:
             lo, hi = np.percentile(np.array(diffs[v]), [2.5, 97.5], axis=0)
-            out[v]["minus_full_95"] = {k: [round(a, 3), round(b, 3)] for k, a, b in zip(("passes_per_race", "share_on_long_straights", "distance_from_real"), lo, hi)}
+            out[v]["minus_full_95"] = {k: [round(a, 4), round(b, 4)] for k, a, b in zip(("passes_per_race", "share_on_long_straights", "distance_from_real"), lo, hi)}
     with open("reports/air.json", "w") as f:
         json.dump(out, f, indent=1)
     print(json.dumps(out, indent=1))

@@ -22,6 +22,9 @@ had memorised its circuits and failed there, so this is a second look at the sam
   differ by 0.35 (0 = the same, 1 = no overlap), against 0.49 for the better rule of thumb (95% interval for
   the difference: 0.11 to 0.19).
 - **What it does not get right:** how many overtakes each circuit has (rank correlation with real rates 0.16).
+- **Dirty air, more than slipstream, limits overtaking here.** With slipstream switched off, overtakes fell by 39%;
+  with dirty air switched off they doubled, and with both off they rose by 41%. Where the passes happen hardly
+  changed. (A second test, also written down before it was run.)
 
 **Built with:** a physics simulator written in PyTorch that runs thousands of cars at once on the GPU (hills, grip,
 slipstream, dirty air and DRS fitted to real 2024 speeds), PPO for driving, a planner for racing, and three.js
@@ -274,6 +277,37 @@ of real overtakes, blue: the AI drivers') and a dot for every single pass beside
 simulator is right (turn 1 at Bahrain, Les Combes at Spa) and where it is not (at Spa the AI does more than half of
 its passing into the last chicane; real drivers only 5%).
 
+## Stage 5: slipstream and dirty air switched off
+
+**The question:** what do slipstream (a car close behind gains speed on the straights) and dirty air (it loses grip
+in the corners) do to overtaking? **The method was committed before running** (`reports/air_method.md`): the stage 4
+races again, with the same starting places (seed 4242), once without slipstream, once without dirty air and once
+without both. DRS stays as measured. The drivers are not retrained, so these are drivers trained with both effects
+racing in changed physics. Each variant was run once.
+
+| Per race (120 s, 6 cars, 260 races) | Both on | No slipstream | No dirty air | Neither |
+|---|---|---|---|---|
+| Overtakes (after 10 s) | 1.34 | **0.82** | **2.80** | **1.89** |
+| ... difference, 95% interval | | -0.69 to -0.37 | +1.25 to +1.67 | +0.36 to +0.73 |
+| Share of passes on long straights | 26% | 25% | 25% | 23% |
+| Distance from real places (stage 4 measure) | 0.35 | 0.42 | 0.34 | 0.34 |
+| ... difference, 95% interval | | -0.00005 to +0.16 | -0.10 to +0.03 | -0.08 to +0.05 |
+| Passes with DRS open | 0.24 | 0.10 | 0.68 | 0.37 |
+| At-fault touches | 0.94 | 0.68 | 1.47 | 0.94 |
+| Cars in a heavy crash | 0.05 | 0.05 | 0.10 | 0.06 |
+
+Against what was written down beforehand:
+- **No slipstream: fewer overtakes.** Yes, 39% fewer, and fewer with DRS open too, as slipstream helps a car into
+  DRS range. **Fewer on long straights:** no clear difference (the share hardly moved).
+- **No dirty air: more overtakes.** Yes, about twice as many, with more contact (touches 0.94 to 1.47 per race).
+- **Neither: in between.** Yes, but nearer to "no dirty air": with both off there are more passes than with both
+  on. In this simulator dirty air holds back overtaking more than slipstream helps it.
+- **Place match:** no clear difference for any variant. Without slipstream the match got worse (0.35 to 0.42), but
+  the interval only just reaches zero, so by the rule set beforehand this is not called a difference.
+
+Limits: the intervals cover overtakes, share and distance only; touches and crashes are plain totals. One seed and
+one run per variant. `reports/air.json`.
+
 ## Run it
 
 ```
@@ -294,6 +328,7 @@ python defend.py                 # does the car in front defend?
 python export_race.py            # duels for the viewer; add 6 for six cars from the grid (one lap, under half an hour; carries on after a crash)
 python export_race.py 6 laps=3   # six cars over three laps (about 1.5 hours)
 python compare.py export         # the Overtakes mode's files
+python compare.py sim no_tow && python compare.py sim no_wash && python compare.py sim neither && python compare.py air   # stage 5 (about 35 minutes each)
 python -m http.server 8793 --directory viewer
 ```
 
