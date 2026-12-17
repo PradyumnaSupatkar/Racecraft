@@ -4,7 +4,7 @@ import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 
 const $ = (id) => document.getElementById(id);
 const COLORS = ["#8d99a6", "#e7a21a", "#d2402b", "#2f6fd0", "#0fa36b"];
-const st = { doc: null, cars: [], sel: 0, t: 0, end: 1, play: true, rate: 1, cam: "chase", live: false, race: false, cmp: false, field: 2, status: null };
+const st = { doc: null, cars: [], sel: 0, t: 0, end: 1, play: true, rate: 1, cam: "chase", live: false, race: false, cmp: false, field: 2, nlap: 1, status: null };
 const REAL = "#e0701a", AI = "#2f6fd0";      // Overtakes mode: real passes, simulated passes
 
 const renderer = new THREE.WebGLRenderer({ canvas: $("scene"), antialias: true });
@@ -243,7 +243,7 @@ function at(c, t) {
 
 const getJson = async (path) => { const r = await fetch(`data/${path}`, { cache: "no-store" }); if (!r.ok) throw new Error(`${path}: ${r.status}`); return r.json(); };
 const tint = (i, n) => (st.race ? ["#2f6fd0", "#e0701a", "#0fa36b", "#c42f5c", "#e3b51c", "#7a5cc9"][i] : COLORS[COLORS.length - n + i]);      // the newest driver is always green
-const raceDir = () => (st.field > 2 ? `grid${st.field}` : "duel");
+const raceDir = () => (st.field > 2 ? `grid${st.field}${st.nlap > 1 ? `_${st.nlap}` : ""}` : "duel");      // six cars: one lap or three
 const lapOf = (c) => (st.live ? c.cross[0] : c.cross.length > 1 ? c.cross[1] - c.cross[0] : undefined);
 const doneAt = (c) => (st.live ? c.cross[0] : c.cross[1]);
 
@@ -494,6 +494,7 @@ const list = await getJson("index.json"), q = new URLSearchParams(location.searc
 // Live follows a training run on this computer; on the public site there is none, so the button is hidden
 const liveHere = await getJson("live/status.json").then(() => true, () => false);
 $("mode").querySelector('[data-v="live"]').hidden = !liveHere;
+const threeLaps = await getJson("grid6_3/index.json").then(() => true, () => false);      // three-lap races, where they have been recorded
 async function mode(kind, want) {
   const live = kind === "live";
   st.live = live; st.race = kind === "race"; st.cmp = kind === "cmp";
@@ -504,6 +505,8 @@ async function mode(kind, want) {
   if (st.race && !races) st.race = false;
   $("field").hidden = !st.race;
   [...$("field").children].forEach((b) => b.classList.toggle("on", +b.dataset.v === st.field));
+  $("laps").hidden = !(st.race && st.field > 2 && threeLaps);
+  [...$("laps").children].forEach((b) => b.classList.toggle("on", +b.dataset.v === st.nlap));
   if (live) { try { st.status = await getJson("live/status.json"); } catch { st.status = null; } }
   if (live && !st.status) { st.live = false; $("loading").classList.add("gone"); }
   [...$("mode").children].forEach((b) => b.classList.toggle("on", b.dataset.v === (st.live ? "live" : st.race ? "race" : st.cmp ? "cmp" : "replay")));
@@ -517,8 +520,10 @@ async function mode(kind, want) {
 }
 $("track").onchange = (e) => load(e.target.value);
 $("field").onclick = (e) => { const b = e.target.closest("button"); if (b) { st.field = +b.dataset.v; mode("race", $("track").value); } };
+$("laps").onclick = (e) => { const b = e.target.closest("button"); if (b) { st.nlap = +b.dataset.v; mode("race", $("track").value); } };
 $("mode").onclick = (e) => { const b = e.target.closest("button"); if (b) mode(b.dataset.v, $("track").value); };
 if (q.get("race") === "6") st.field = 6;
+if (q.get("laps") === "3" && threeLaps) st.nlap = 3;
 await mode(q.has("live") ? "live" : q.has("race") ? "race" : q.has("overtakes") ? "cmp" : "replay", q.get("track") ?? (q.has("live") ? "" : "Monza"));
 Object.assign(st, { draw, load, setCars, mode });
 window.racecraft = st;

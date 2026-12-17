@@ -178,17 +178,19 @@ Two cars, one 5% better, 520 one-minute races (`reports/duel_show.json`):
 
 Most of the gain comes from the no-weaving rule: a defender that may not block freely is passed far more often.
 
-**Races in the viewer** (with the no-weaving rule): 65 races, five per circuit, one lap from the grid, DRS from the
-first detection point.
+**Races in the viewer** (with the no-weaving rule): 65 races, five per circuit, from the grid. In one-lap races DRS
+works from the first detection point; over three laps, from lap 2. The viewer shows the liveliest race of the five
+on each circuit and lets you pick one lap or three.
 
-| Per race | Measured DRS and slipstream | Stronger (in the viewer) |
-|---|---|---|
-| Overtakes | 3.6 | 4.2 |
-| At-fault touches | 1.6 | 2.2 |
-| Cars in a heavy crash | 0.06 | 0.12 |
-| Cars that finish | 94% | 90% |
+| Per race | 1 lap, measured DRS and slipstream | 1 lap, stronger (viewer) | 3 laps, stronger (viewer) |
+|---|---|---|---|
+| Overtakes | 3.6 | 4.2 | 6.6 |
+| At-fault touches | 1.6 | 2.2 | 3.1 |
+| Cars in a heavy crash | 0.06 | 0.12 | 0.22 |
+| Cars that finish | 94% | 90% | 87% |
 
-More overtaking comes with more contact. `reports/grid6.json` (stronger).
+More overtaking comes with more contact, and longer races give more chances for both. Over three laps, 3.7 of the
+6.6 overtakes still come on the first lap. `reports/grid6.json`, `reports/grid6_3laps_viewer.json` (stronger).
 
 **Races** (before the no-weaving rule): 130 races of six equal drivers, cars up to 3% better or worse, three laps from the grid.
 
@@ -265,6 +267,7 @@ python compare.py sim && python compare.py   # the comparison (about 35 minutes 
 python planner.py                # two-car races, with statistics
 python defend.py                 # does the car in front defend?
 python export_race.py            # duels for the viewer; add 6 for six cars from the grid (one lap, under half an hour; carries on after a crash)
+python export_race.py 6 laps=3   # six cars over three laps (about 1.5 hours)
 python compare.py export         # the Overtakes mode's files
 python -m http.server 8793 --directory viewer
 ```

@@ -3,7 +3,8 @@ starting behind. Of several starts it keeps one with a pass, if there is one, so
 not typical races; the counts over all starts are saved beside them.
 
   python export_race.py      two cars
-  python export_race.py 6    six cars
+  python export_race.py 6    six cars, one lap
+  python export_race.py 6 laps=3    six cars, three laps (viewer/data/grid6_3)
   add "soft" for leaders that move out of the way (planner.py)"""
 import json
 import os
@@ -68,17 +69,19 @@ def main(firm=True):
     write(os.path.join("..", folder, "index.json"), index)
 
 
-def group(cars=6, per=5, firm=True):
-    """One race per circuit with more cars, over LAPS laps from the grid: of several starts, the one with the most passes in which everybody finishes."""
+def group(cars=6, per=5, firm=True, laps=LAPS):
+    """One race per circuit with more cars, over some laps from the grid: of several starts, the one with the most passes in which everybody finishes."""
     names = tracks.TRAIN
-    out, events, sim, X = field(load_solo(), cars, names, per * len(names), laps=LAPS, seed=2026, record=True, firm=firm, air=SHOW, say=100, save=f"runs/grid{cars}_{firm}.pt")
+    out, events, sim, X = field(load_solo(), cars, names, per * len(names), laps=laps, seed=2026, record=True, firm=firm, air=SHOW, say=100,
+                              save=f"runs/grid{cars}_{firm}" + ("" if laps == 1 else f"_{laps}laps") + ".pt")
+    tag = "" if laps == 1 else f"_{laps}"            # one lap: grid6; three: grid6_3
     print(cars, "cars", out, flush=True)
     if firm:            # the numbers over all the races, not only the one shown
         by = lambda k: dict(sorted(Counter(e[k] for e in events).items(), key=lambda x: -x[1] if k == "track" else x[0]))  # noqa: E731
-        json.dump({"races": per * len(names), "cars": cars, "laps": LAPS, **out, "passes_by_lap": by("lap"), "passes_by_circuit": by("track"),
+        json.dump({"races": per * len(names), "cars": cars, "laps": laps, **out, "passes_by_lap": by("lap"), "passes_by_circuit": by("track"),
                    "after_lap_1_by_circuit": dict(Counter(e["track"] for e in events if e["lap"] > 1).most_common()), "events": events},
-                  open(f"reports/grid{cars}.json", "w"))
-    folder = f"grid{cars}" + ("" if firm else "_soft")
+                  open(f"reports/grid{cars}.json" if laps == 1 else f"reports/grid{cars}_{laps}laps_viewer.json", "w"))
+    folder = f"grid{cars}{tag}" + ("" if firm else "_soft")
     os.makedirs(os.path.join(OUT, folder), exist_ok=True)
     gone, pace, index = (sim.out & sim.finish.isnan()).view(-1, cars).cpu().numpy(), sim.pace.mean(1).view(-1, cars).cpu().numpy(), []
     for j, n in enumerate(names):
@@ -92,7 +95,7 @@ def group(cars=6, per=5, firm=True):
             end = int((x[:, 7] == 0).sum())
             docs.append({**car_doc(0, {"rows": x[:end], "cross": [], "off": end < len(x)}, len(x), 0),
                          "w": x[:end, 8].astype(int).tolist(), "name": f"Car {c + 1}", "pace": round(float(pace[r, c] - 1) * 100, 1)})
-        info = {"name": n, "passes": count[r], "starts": per, "all_passes": sum(count.values()), "out": int(gone[r].sum()), "field": cars, "laps": LAPS, "lights": LIGHTS}
+        info = {"name": n, "passes": count[r], "starts": per, "all_passes": sum(count.values()), "out": int(gone[r].sum()), "field": cars, "laps": laps, "lights": LIGHTS}
         write(os.path.join("..", folder, n + ".json"), {**info, "cars": docs})
         index.append(info)
         print(info, flush=True)
@@ -102,4 +105,5 @@ def group(cars=6, per=5, firm=True):
 if __name__ == "__main__":
     import sys
     firm, n = "soft" not in sys.argv, [int(x) for x in sys.argv[1:] if x.isdigit()]
-    group(n[0], firm=firm) if n else main(firm)
+    laps = next((int(x[5:]) for x in sys.argv[1:] if x.startswith("laps=")), LAPS)
+    group(n[0], firm=firm, laps=laps) if n else main(firm)
