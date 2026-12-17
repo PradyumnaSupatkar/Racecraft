@@ -8,6 +8,14 @@ runs/
 data/
 .claude/
 
+# measured heights, DRS zones and speeds of the real circuits (derived, small) are published; the rest of data/ is not
+!/data/
+/data/*
+!/data/real/
+/data/real/*
+!/data/real/*.npz
+!/data/real/README.md
+
 # Local working notes
 PLAN.md
 media/
