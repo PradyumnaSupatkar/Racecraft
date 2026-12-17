@@ -118,7 +118,13 @@ def real(name: str, t: dict) -> dict:
             while corner[i % n]:
                 i -= 1
             t["zones"].append(((i * ds - 50) % (n * ds), float(a), float((b - a) % (n * ds))))
+    elif name in ALL and not _flat_warned:
+        _flat_warned.append(name)
+        print("warning: no data/real/*.npz, so the real circuits are flat and have no DRS zones: run real_tracks.py first", flush=True)
     return hills(t)
+
+
+_flat_warned: list = []
 
 
 def random_hills(seed: int, n: int, ds: float) -> np.ndarray:
