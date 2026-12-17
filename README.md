@@ -178,9 +178,17 @@ Two cars, one 5% better, 520 one-minute races (`reports/duel_show.json`):
 
 Most of the gain comes from the no-weaving rule: a defender that may not block freely is passed far more often.
 
-**Races in the viewer** (with the no-weaving rule, measured DRS and slipstream): 65 races, five per circuit, one lap from the grid, DRS from the
-first detection point. Per race: 3.6 overtakes, 1.6 at-fault touches, 0.06 cars in a heavy crash,
-94% of cars finish. `reports/grid6.json`.
+**Races in the viewer** (with the no-weaving rule): 65 races, five per circuit, one lap from the grid, DRS from the
+first detection point.
+
+| Per race | Measured DRS and slipstream | Stronger (in the viewer) |
+|---|---|---|
+| Overtakes | 3.6 | 4.2 |
+| At-fault touches | 1.6 | 2.2 |
+| Cars in a heavy crash | 0.06 | 0.12 |
+| Cars that finish | 94% | 90% |
+
+More overtaking comes with more contact. `reports/grid6.json` (stronger).
 
 **Races** (before the no-weaving rule): 130 races of six equal drivers, cars up to 3% better or worse, three laps from the grid.
 
@@ -234,6 +242,11 @@ What it does **not** get right, and the limits of the test:
 
 `reports/compare.json`, `reports/real_passes.json` (derived from OpenF1, CC BY-NC-SA 4.0).
 
+**In the viewer:** the Overtakes mode shows each circuit from above, with two columns at every corner (orange: share
+of real overtakes, blue: the AI drivers') and a dot for every single pass beside the road. It shows where the
+simulator is right (turn 1 at Bahrain, Les Combes at Spa) and where it is not (at Spa the AI does more than half of
+its passing into the last chicane; real drivers mostly pass before it).
+
 ## Run it
 
 ```
@@ -252,6 +265,7 @@ python compare.py sim && python compare.py   # the comparison (about 35 minutes 
 python planner.py                # two-car races, with statistics
 python defend.py                 # does the car in front defend?
 python export_race.py            # duels for the viewer; add 6 for six cars from the grid (one lap, under half an hour; carries on after a crash)
+python compare.py export         # the Overtakes mode's files
 python -m http.server 8793 --directory viewer
 ```
 

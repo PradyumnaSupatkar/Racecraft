@@ -3,6 +3,7 @@
   python compare.py corners      the corners of each circuit (from our maps only)
   python compare.py sim          the simulated races: runs/compare_sim.json (about 35 minutes on the GPU)
   python compare.py              the comparison: reports/compare.json
+  python compare.py export       files for the viewer's Overtakes mode: viewer/data/compare/
 """
 from __future__ import annotations
 
@@ -151,11 +152,36 @@ def main():
               f"even {p['dist_even']:.2f} straights {p['dist_straights']:.2f}  top in sim top 2: {p['real_top_in_sim_top2']}")
 
 
+def export():
+    """For each circuit: its corners with the real and simulated shares, and the place of every pass."""
+    real, sim, rep = json.load(open("reports/real_passes.json")), json.load(open(SIM)), json.load(open("reports/compare.json"))
+    out = "viewer/data/compare"
+    os.makedirs(out, exist_ok=True)
+    index = []
+    for n in MAIN + CHANGED:
+        cs, L = corners(n)
+        p = rep["per_circuit"][n]
+        rp = [x["s"] for v in real.values() if v["circuit"] == n for x in v["passes"] if x["lap"] > 1 and not x.get("wet") and x.get("s") is not None]
+        sp = [e["s"] for e in sim["events"] if e["track"] == n and e["t"] >= 10]
+        doc = {"name": n, "main": p["main"], "changed": n in CHANGED, "races": p["real_races"], "L": L,
+               "dist": {"sim": p["dist_sim"], "even": p["dist_even"], "straights": p["dist_straights"]},
+               "corners": [{"apex": c["apex"], "real": p["real_share"][i], "sim": p["sim_share"][i]} for i, c in enumerate(cs)],
+               "straight": {"real": p["real_share"][-1], "sim": p["sim_share"][-1]},
+               "real": [round(x, 1) for x in rp], "sim": [round(x, 1) for x in sp]}
+        with open(f"{out}/{n}.json", "w") as f:
+            json.dump(doc, f, separators=(",", ":"))
+        index.append({"name": n, "main": p["main"]})
+    with open(f"{out}/index.json", "w") as f:
+        json.dump({"circuits": index, "mean": rep["mean_distance"], "interval": rep["interval_95"], "top2": rep["real_top_corner_in_sim_top2"]}, f)
+
+
 if __name__ == "__main__":
     if sys.argv[1:] == ["corners"]:
         for n in MAIN + CHANGED:
             cs, L = corners(n)
             print(f"{n:11s} {len(cs):2d} corners, lap {L:.0f} m: " + " ".join(f"{c['apex']:.0f}({c['straight']:.0f})" for c in cs))
+    elif sys.argv[1:] == ["export"]:
+        export()
     elif sys.argv[1:] == ["sim"]:
         run_sim()
     else:

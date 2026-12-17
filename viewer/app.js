@@ -4,7 +4,8 @@ import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 
 const $ = (id) => document.getElementById(id);
 const COLORS = ["#8d99a6", "#e7a21a", "#d2402b", "#2f6fd0", "#0fa36b"];
-const st = { doc: null, cars: [], sel: 0, t: 0, end: 1, play: true, rate: 1, cam: "chase", live: false, race: false, field: 2, status: null };
+const st = { doc: null, cars: [], sel: 0, t: 0, end: 1, play: true, rate: 1, cam: "chase", live: false, race: false, cmp: false, field: 2, status: null };
+const REAL = "#e0701a", AI = "#2f6fd0";      // Overtakes mode: real passes, simulated passes
 
 const renderer = new THREE.WebGLRenderer({ canvas: $("scene"), antialias: true });
 renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
@@ -291,8 +292,70 @@ async function nextVersion() {       // between races: bring in the newest versi
   try { setCars(await liveCars(st.doc.name)); showStatus(); } finally { swapping = false; }
 }
 
+// Overtakes mode: two columns at each corner (share of real and of simulated passes) and a dot for every pass
+function label(text, size, w = 640) {
+  const c = document.createElement("canvas"); c.width = w; c.height = 96;
+  const x = c.getContext("2d"); x.fillStyle = "rgba(244,246,240,.92)"; x.beginPath(); x.roundRect(0, 8, w, 80, 14); x.fill();
+  x.fillStyle = "#14211b"; x.font = "600 44px Segoe UI, sans-serif"; x.textAlign = "center"; x.textBaseline = "middle"; x.fillText(text, w / 2, 50);
+  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace;
+  const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: t, depthTest: false })); s.scale.set(size * 0.2, size * 0.2 * 96 / w, 1); s.renderOrder = 5;
+  return s;
+}
+function buildMarks(d, c) {
+  const g = new THREE.Group(), n = d.cx.length, at = (s) => Math.floor((((s % d.L) + d.L) % d.L) / d.L * n) % n;
+  const top = Math.max(...c.corners.map((k) => Math.max(k.real, k.sim)), 0.01), [a0, a1, b0, b1] = d.box, size = Math.max(a1 - a0, b1 - b0);
+  const W = size * 0.014, H = size * 0.16, high = (v) => W / 3 + H * v / top;
+  c.corners.forEach((k, j) => {
+    const i = at(k.apex), side = d.k[i] > 0 ? 1 : -1, o = (side > 0 ? d.wl[i] : d.wr[i]) + W * 1.6;       // on the inside of the corner
+    const nx = -Math.sin(d.psi[i]) * side, ny = Math.cos(d.psi[i]) * side, z = d.z ? d.z[i] : 0;
+    [[k.real, REAL, -W * 0.55], [k.sim, AI, W * 0.55]].forEach(([v, col, along]) => {
+      const h = high(v), m = new THREE.Mesh(new THREE.BoxGeometry(W, h, W), new THREE.MeshStandardMaterial({ color: col, roughness: 0.6 }));
+      m.position.copy(P(d.cx[i] + nx * o + Math.cos(d.psi[i]) * along, d.cy[i] + ny * o + Math.sin(d.psi[i]) * along, z + h / 2)); m.rotation.y = d.psi[i]; m.castShadow = true; g.add(m);
+    });
+    const l = label(`${j + 1}: real ${Math.round(k.real * 100)}%, AI ${Math.round(k.sim * 100)}%`, size);
+    l.position.copy(P(d.cx[i] + nx * o, d.cy[i] + ny * o, z + high(Math.max(k.real, k.sim)) + size * 0.03)); g.add(l);
+  });
+  // every pass where the cars drew level: real ones beside the left edge of the road, simulated ones beside the right
+  const R = size * 0.0035, dot = new THREE.CylinderGeometry(R, R, 0.3, 14);
+  for (const [list, col, off] of [[c.real, REAL, 1], [c.sim, AI, -1]]) {
+    const im = new THREE.InstancedMesh(dot, new THREE.MeshBasicMaterial({ color: col }), list.length), o = new THREE.Object3D();
+    list.forEach((s, q) => { const i = at(s), e = off * ((off > 0 ? d.wl[i] : d.wr[i]) + R * 1.3 + (q % 3) * R * 1.6); o.position.copy(P(d.cx[i] - Math.sin(d.psi[i]) * e, d.cy[i] + Math.cos(d.psi[i]) * e, (d.z ? d.z[i] : 0) + 0.3 + (q % 5) * 0.02)); o.updateMatrix(); im.setMatrixAt(q, o.matrix); });
+    g.add(im);
+  }
+  return g;
+}
+function showCompare(c) {
+  const name = c.name.replace(/([a-z])([A-Z])/g, "$1 $2"), most = c.corners.reduce((b, k, j) => (k.real > c.corners[b].real ? j : b), 0);
+  $("note").textContent = `Where overtakes happen at ${name}: ${c.real.length} real passes from ${c.races} races of 2023 to 2025 (dry, after the first lap), against ${c.sim.length} by the AI drivers. Each pass counts at the next corner.`;
+  const score = c.changed ? "This circuit was rebuilt after our map was drawn, so it is not part of the main result." : !c.main ? "Too few real passes here for the main result." : "";
+  $("tower").innerHTML = `<div class="cmp-key"><span><i style="background:${REAL}"></i>Real F1</span><span><i style="background:${AI}"></i>AI drivers</span></div>
+    <table class="cmp-table"><tr><th>Corner</th><th>Real</th><th>AI</th></tr>
+    ${c.corners.map((k, j) => `<tr class="${j === most ? "top" : ""}"><td>${j + 1}</td><td>${Math.round(k.real * 100)}%</td><td>${Math.round(k.sim * 100)}%</td></tr>`).join("")}
+    <tr><td>Long straight</td><td>${Math.round(c.straight.real * 100)}%</td><td>${Math.round(c.straight.sim * 100)}%</td></tr></table>
+    <p class="cmp-score">Difference from the real shares (0 = the same, 1 = no overlap): AI <b>${c.dist.sim.toFixed(2)}</b>; rules of thumb ${c.dist.straights.toFixed(2)} (longest straight) and ${c.dist.even.toFixed(2)} (every corner the same). ${score}</p>`;
+}
+function overview(d) {
+  const [a, b, c, e] = d.box, size = Math.max(b - a, e - c), mid = P((a + b) / 2, (c + e) / 2, d.z ? d.z.reduce((s, v) => s + v, 0) / d.z.length : 0);
+  scene.fog.near = size * 3; scene.fog.far = size * 8;          // seen from high up: no haze over the circuit
+  orbit.enabled = true; orbit.target.copy(mid); camera.position.copy(mid).add(new THREE.Vector3(-size * 0.2, size * 1.3, size * 0.6)); camera.fov = 45; camera.updateProjectionMatrix(); orbit.update();
+  sun.target.position.copy(mid); sun.position.copy(mid).add(new THREE.Vector3(300, 500, 200));
+  Object.assign(sun.shadow.camera, { left: -size, right: size, top: size, bottom: -size, far: 2000 }); sun.shadow.camera.updateProjectionMatrix();
+}
+
 async function load(name) {
   $("loading").classList.remove("gone");
+  if (st.cmp) {
+    const [d, c] = await Promise.all([getJson(`${name}.json`), getJson(`compare/${name}.json`)]);
+    if (world) { scene.remove(world); world.traverse((o) => { o.geometry?.dispose(); if (o.material) { o.material.map?.dispose(); o.material.dispose(); } }); }
+    st.doc = d; st.lights = 0; st.laps = 0;
+    world = buildWorld(d); world.add(buildMarks(d, c)); scene.add(world);
+    st.cars.forEach((k) => scene.remove(k.m.car)); st.cars = []; trail.visible = false;
+    showCompare(c); overview(d);
+    $("loading").classList.add("gone");
+    return;
+  }
+  trail.visible = true; scene.fog.near = 500; scene.fog.far = 3200;
+  Object.assign(sun.shadow.camera, { left: -70, right: 70, top: 70, bottom: -70, far: 500 }); sun.shadow.camera.updateProjectionMatrix();
   const d = await getJson(`${name}.json`), race = st.race ? await getJson(`${raceDir()}/${name}.json`) : null, cars = race ? race.cars : st.live ? await liveCars(name) : d.cars;
   if (world) { scene.remove(world); world.traverse((o) => { o.geometry?.dispose(); if (o.material) { o.material.map?.dispose(); o.material.dispose(); } }); }
   st.doc = d; st.lights = race?.lights ?? 0; st.laps = race?.laps ?? 0;
@@ -368,7 +431,8 @@ const fmt = (s) => (s >= 60 ? `${Math.floor(s / 60)}:${(s % 60).toFixed(2).padSt
 function frame(now) {
   requestAnimationFrame(frame);
   const dt = Math.min((now - (frame.last ?? now)) / 1000, 0.1); frame.last = now;
-  if (st.doc && !st.manual) draw(dt);      // a video recorder sets manual and calls draw itself
+  if (st.cmp && st.doc) { orbit.update(); renderer.render(scene, camera); return; }
+  if (st.doc && !st.manual && st.cars.length) draw(dt);      // a video recorder sets manual and calls draw itself
 }
 function draw(dt) {
   if (st.play) { st.t += dt * st.rate; if (st.t >= st.end) { st.t = 0; st.snap = true; nextVersion(); } }
@@ -429,16 +493,19 @@ addEventListener("keydown", (e) => { if (e.code === "Space" && !/BUTTON|SELECT/.
 const list = await getJson("index.json"), q = new URLSearchParams(location.search);
 async function mode(kind, want) {
   const live = kind === "live";
-  st.live = live; st.race = kind === "race";
+  st.live = live; st.race = kind === "race"; st.cmp = kind === "cmp";
+  const cmp = st.cmp ? await getJson("compare/index.json").catch(() => null) : null;
+  if (st.cmp && !cmp) st.cmp = false;
+  document.body.classList.toggle("cmp", st.cmp);
   const races = st.race ? await getJson(`${raceDir()}/index.json`).catch(() => null) : null;
   if (st.race && !races) st.race = false;
   $("field").hidden = !st.race;
   [...$("field").children].forEach((b) => b.classList.toggle("on", +b.dataset.v === st.field));
   if (live) { try { st.status = await getJson("live/status.json"); } catch { st.status = null; } }
   if (live && !st.status) { st.live = false; $("loading").classList.add("gone"); }
-  [...$("mode").children].forEach((b) => b.classList.toggle("on", b.dataset.v === (st.live ? "live" : st.race ? "race" : "replay")));
+  [...$("mode").children].forEach((b) => b.classList.toggle("on", b.dataset.v === (st.live ? "live" : st.race ? "race" : st.cmp ? "cmp" : "replay")));
   // test circuits are missing from live mode: a driver still in training has not been tested on them yet
-  const ok = list.filter((t) => (st.live ? st.status.tracks.includes(t.name) : !st.race || races.some((r) => r.name === t.name)));
+  const ok = list.filter((t) => (st.cmp ? cmp.circuits.some((r) => r.name === t.name) : st.live ? st.status.tracks.includes(t.name) : !st.race || races.some((r) => r.name === t.name)));
   const tag = (t) => (t.held_out ? " (never seen in training)" : st.live && st.status.practice.includes(t.name) ? " (not trained on)" : "");
   $("track").innerHTML = ok.map((t) => `<option value="${t.name}">${t.name.replace(/([a-z])([A-Z])/g, "$1 $2")}${tag(t)}</option>`).join("");
   $("track").value = ok.some((t) => t.name === want) ? want : st.live ? st.status.practice[0] : "Monza";
@@ -449,7 +516,7 @@ $("track").onchange = (e) => load(e.target.value);
 $("field").onclick = (e) => { const b = e.target.closest("button"); if (b) { st.field = +b.dataset.v; mode("race", $("track").value); } };
 $("mode").onclick = (e) => { const b = e.target.closest("button"); if (b) mode(b.dataset.v, $("track").value); };
 if (q.get("race") === "6") st.field = 6;
-await mode(q.has("live") ? "live" : q.has("race") ? "race" : "replay", q.get("track") ?? (q.has("live") ? "" : "Monza"));
+await mode(q.has("live") ? "live" : q.has("race") ? "race" : q.has("overtakes") ? "cmp" : "replay", q.get("track") ?? (q.has("live") ? "" : "Monza"));
 Object.assign(st, { draw, load, setCars, mode });
 window.racecraft = st;
 requestAnimationFrame(frame);

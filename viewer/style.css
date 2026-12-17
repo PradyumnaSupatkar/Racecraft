@@ -48,3 +48,14 @@ select { width:100%; margin:9px 0 8px; padding:7px 8px; font:inherit; font-weigh
 :focus-visible { outline:2px solid #1c62c9; outline-offset:2px }
 footer { position:fixed; left:18px; bottom:8px; font-size:11px; color:#fff; text-shadow:0 0 3px #000,0 1px 2px #000 }
 @media (max-width:860px) { #dash { display:none } #left { width:220px } .row { padding:5px 8px } #note { display:none } #bar { flex-wrap:wrap } footer { display:none } #bar { bottom:8px } }
+
+/* Overtakes mode: real against simulated, corner by corner */
+body.cmp #dash, body.cmp #bar { display:none }
+.cmp-key { display:flex; gap:14px; padding:6px 10px 2px; font-size:12px; font-weight:600 }
+.cmp-key i { display:inline-block; width:10px; height:10px; border-radius:2px; margin-right:5px; vertical-align:-1px }
+.cmp-table { width:100%; border-collapse:collapse; font-size:12.5px; font-variant-numeric:tabular-nums }
+.cmp-table th { text-align:left; font-weight:600; opacity:.72; padding:4px 8px }
+.cmp-table td { padding:3px 8px; border-top:1px solid rgba(20,33,27,.08) }
+.cmp-table td:not(:first-child), .cmp-table th:not(:first-child) { text-align:right }
+.cmp-table tr.top td { font-weight:700 }
+.cmp-score { padding:6px 10px 4px; font-size:12.5px; line-height:1.45 }
