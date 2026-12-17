@@ -329,6 +329,7 @@ python export_race.py            # duels for the viewer; add 6 for six cars from
 python export_race.py 6 laps=3   # six cars over three laps (about 1.5 hours)
 python compare.py export         # the Overtakes mode's files
 python compare.py sim no_tow && python compare.py sim no_wash && python compare.py sim neither && python compare.py air   # stage 5 (about 35 minutes each)
+python record_demo.py           # the demo video, from the viewer's recorded races (headless Chrome; needs websockets)
 python -m http.server 8793 --directory viewer
 ```
 
@@ -336,4 +337,5 @@ python -m http.server 8793 --directory viewer
 Each version the trainer saves is driven on the CPU and joins the next start, beside earlier versions of
 itself. The three test circuits are left out until a driver has had its test. `record_clip.py` films it.
 
-Needs Python 3.12, PyTorch, NumPy and SciPy.
+Needs Python 3.12, PyTorch, NumPy and SciPy. The trained drivers (`checkpoints/`) are not in the repository: the `train.py` lines above make them, and
+`test_race.py`, `planner.py`, `defend.py`, `compare.py sim` and `export_race.py` need `checkpoints/solo5/last.pt`.
