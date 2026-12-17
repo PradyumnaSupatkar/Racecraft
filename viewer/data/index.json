@@ -1,0 +1,98 @@
+[
+{
+"name": "Austin",
+"held_out": false,
+"ref": 92.94,
+"lap": 91.52
+},
+{
+"name": "Budapest",
+"held_out": false,
+"ref": 75.45,
+"lap": 75.96
+},
+{
+"name": "Catalunya",
+"held_out": false,
+"ref": 75.41,
+"lap": 75.49
+},
+{
+"name": "Melbourne",
+"held_out": false,
+"ref": 85.58,
+"lap": 82.6
+},
+{
+"name": "MexicoCity",
+"held_out": false,
+"ref": 77.6,
+"lap": 76.8
+},
+{
+"name": "Montreal",
+"held_out": false,
+"ref": 74.82,
+"lap": 73.81
+},
+{
+"name": "Monza",
+"held_out": false,
+"ref": 78.57,
+"lap": 78.07
+},
+{
+"name": "Sakhir",
+"held_out": false,
+"ref": 86.74,
+"lap": 86.1
+},
+{
+"name": "SaoPaulo",
+"held_out": true,
+"ref": 67.5,
+"lap": 67.18
+},
+{
+"name": "Shanghai",
+"held_out": false,
+"ref": 89.21,
+"lap": 89.69
+},
+{
+"name": "Silverstone",
+"held_out": true,
+"ref": 84.99,
+"lap": 81.27
+},
+{
+"name": "Spa",
+"held_out": false,
+"ref": 98.23,
+"lap": 100.41
+},
+{
+"name": "Spielberg",
+"held_out": false,
+"ref": 64.17,
+"lap": 64.01
+},
+{
+"name": "Suzuka",
+"held_out": true,
+"ref": 83.01,
+"lap": 83.03
+},
+{
+"name": "YasMarina",
+"held_out": false,
+"ref": 101.8,
+"lap": 101.33
+},
+{
+"name": "Zandvoort",
+"held_out": false,
+"ref": 70.6,
+"lap": 70.55
+}
+]

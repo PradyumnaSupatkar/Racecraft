@@ -11,3 +11,11 @@ data/
 # Local working notes
 PLAN.md
 media/
+
+# the viewer's data is published (for the site); older race folders and live training files are not
+!viewer/data/
+viewer/data/live/
+viewer/data/race/
+viewer/data/race6/
+viewer/data/race6_firm/
+viewer/data/race_firm/
